@@ -422,9 +422,72 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
                 latinIme.requestHideSelf(0)
                 latinIme.startActivity(intent)
             }
+            override fun recentClips(): List<String> = try {
+                latinIme.clipboardHistoryManager.getClips()
+                    .filter { it.imageUri == null && it.text.isNotBlank() && it.text != "[Screenshot]" }
+                    .sortedByDescending { it.timeStamp }
+                    .map { it.text }
+                    .distinct()
+                    .take(15)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            override fun suggestionsFor(word: String, textBefore: String): List<String> =
+                teclaSuggestionsFor(latinIme, word)
         }
         panel.visibility = View.VISIBLE
         panel.open()
+    }
+
+    private val teclaSuggestLock = Any()
+
+    /**
+     * Sugestões do dicionário do teclado para uma palavra do campo do painel (mesmo caminho do corretor
+     * ortográfico: WordComposer + coordenadas das teclas + DictionaryFacilitator). Roda fora da thread principal,
+     * com sessão nativa própria (1) para não colidir com a digitação normal (0), e uma trava para uma busca por vez.
+     * Qualquer erro vira lista vazia: nunca derruba o teclado.
+     */
+    private fun teclaSuggestionsFor(latinIme: LatinIME, word: String): List<String> {
+        try {
+            val facilitator = latinIme.getDictionaryFacilitator()
+            if (!facilitator.isActive() || !facilitator.hasAtLeastOneInitializedMainDictionary()) return emptyList()
+            val kb = keyboard ?: return emptyList()
+            val locale = facilitator.mainLocale
+            val codePoints = helium314.keyboard.latin.common.StringUtils.toCodePointArray(word)
+            if (codePoints.isEmpty()) return emptyList()
+            val capType = helium314.keyboard.latin.common.StringUtils.getCapitalizationType(word)
+            val out = LinkedHashSet<String>()
+            synchronized(teclaSuggestLock) {
+                if (facilitator.isValidSpellingWord(word) || facilitator.isValidSpellingWord(word.lowercase(locale))) out.add(word)
+                val composer = WordComposer()
+                composer.setComposingWord(codePoints, kb.getCoordinates(codePoints))
+                val results = facilitator.getSuggestionResults(
+                    composer.getComposedDataSnapshot(),
+                    helium314.keyboard.latin.NgramContext.EMPTY_PREV_WORDS_INFO,
+                    kb,
+                    Settings.getValues().mSettingsValuesForSuggestion,
+                    TECLA_SUGGEST_SESSION_ID,
+                    helium314.keyboard.latin.SuggestedWords.INPUT_STYLE_TYPING,
+                )
+                for (info in results) {
+                    if (out.size >= 4) break
+                    if (info.isEmoji) continue
+                    var w = info.mWord
+                    if (w.isBlank() || w.any { it.isWhitespace() } || w.equals(word, ignoreCase = true)) continue
+                    w = when (capType) {
+                        helium314.keyboard.latin.common.StringUtils.CAPITALIZE_ALL -> w.uppercase(locale)
+                        helium314.keyboard.latin.common.StringUtils.CAPITALIZE_FIRST ->
+                            helium314.keyboard.latin.common.StringUtils.capitalizeFirstCodePoint(w, locale)
+                        else -> w
+                    }
+                    if (facilitator.isBlacklisted(w)) continue
+                    out.add(w)
+                }
+            }
+            return out.take(3)
+        } catch (e: Throwable) {
+            return emptyList()
+        }
     }
 
     private fun teclaPalette(): br.com.palora.tecla.panel.PanelPalette? {
@@ -1599,6 +1662,7 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
     companion object {
         private val TAG = KeyboardSwitcher::class.java.simpleName
         private const val DEBUG_ACTION = false
+        private const val TECLA_SUGGEST_SESSION_ID = 1
         private const val DEBUG_TIMER_ACTION = false
 
         @SuppressLint("StaticFieldLeak")

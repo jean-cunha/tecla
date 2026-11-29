@@ -18,6 +18,9 @@ No painel:
 - **Resposta**: aparece enquanto é gerada. Depois, *Substituir* (quando o texto veio do campo ou da seleção), *Inserir*, *Copiar* ou *Gerar de novo*.
 - **Ajustes**: com a resposta na tela, toque em "Mais curto", "Outra versão" etc., ou escreva o ajuste no campo.
 - **Histórico**: as últimas 40 respostas, guardadas só no celular.
+- **Colar e Copiados**: o botão de colar dentro do campo (e a tecla de colar do teclado) insere o que está copiado. O chip *Copiados* abre os últimos textos da área de transferência do teclado; toque para inserir no campo.
+- **Sugestões de palavras**: acima do campo aparecem até 3 sugestões do dicionário do teclado para a palavra sob o cursor. Tocar troca a palavra e já põe o espaço.
+- **Modo conversa**: o chip *Conversa* monta uma conversa para a IA sugerir a sua próxima resposta. Dá para colar a conversa do WhatsApp (as mensagens são separadas por autor), copiar as mensagens uma a uma (Instagram e outros) ou digitar. Toque no balão para trocar de quem é a mensagem, em *Eu sou* marque o seu nome, e toque em *Sugerir resposta*. O rascunho fica guardado no celular até você limpar, e a resposta inserida entra nele como sua.
 
 A IA fica desligada em campos de senha. A chave da API é cifrada com o Android Keystore.
 

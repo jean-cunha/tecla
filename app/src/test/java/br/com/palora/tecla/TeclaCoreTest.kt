@@ -4,7 +4,9 @@
  */
 package br.com.palora.tecla
 
+import br.com.palora.tecla.core.ConversationParser
 import br.com.palora.tecla.core.Exchange
+import br.com.palora.tecla.core.Msg
 import br.com.palora.tecla.core.Prompts
 import br.com.palora.tecla.core.TeclaSessions
 import br.com.palora.tecla.core.Providers
@@ -146,5 +148,93 @@ class TeclaCoreTest {
         val clips = (1L..10L).map { ClipRef(it, it, true) } + ClipRef(11, 1, false)
         assertTrue(idsToTrim(clips, 1).isEmpty())
         assertEquals(listOf(11L), idsToTrim(clips, 0))
+    }
+
+    // ------------------------------------------------------------ modo conversa
+
+    @Test
+    fun conversa_whatsapp_iphone_data_primeiro() {
+        val raw = "[29/11/2026, 00:59:12] Ana: oi, tudo bem?\n[29/11/26, 01:00] Beto: tudo sim\n[29/11/2026, 01:01] Ana: bora amanhã?"
+        val list = ConversationParser.parse(raw)
+        assertEquals(listOf("oi, tudo bem?", "tudo sim", "bora amanhã?"), list.map { it.text })
+        assertEquals(listOf("Ana", "Beto", "Ana"), list.map { it.author })
+        assertTrue(list.none { it.fromMe })
+        assertEquals(listOf("Ana", "Beto"), ConversationParser.authors(list))
+        assertTrue(ConversationParser.isConversation(list))
+    }
+
+    @Test
+    fun conversa_whatsapp_hora_primeiro() {
+        val list = ConversationParser.parse("[00:59, 29/11/2026] Ana: oi\n[01:00, 29/11/2026] Beto: e aí")
+        assertEquals(listOf("Ana", "Beto"), list.map { it.author })
+        assertEquals(listOf("oi", "e aí"), list.map { it.text })
+    }
+
+    @Test
+    fun conversa_whatsapp_exportacao_do_android() {
+        val raw = "29/11/2026 00:59 - Ana: oi\n29/11/2026 01:00 - Beto: tudo bem\n29.11.2026, 01:01 - Ana: ok"
+        val list = ConversationParser.parse(raw)
+        assertEquals(3, list.size)
+        assertEquals(listOf("Ana", "Beto", "Ana"), list.map { it.author })
+        assertEquals("ok", list.last().text)
+    }
+
+    @Test
+    fun conversa_mensagem_com_varias_linhas_e_linhas_vazias() {
+        val raw = "[29/11/2026, 00:59] Ana: primeira linha\nsegunda linha\n\nquarta linha\n[29/11/2026, 01:00] Beto: curta\n\n"
+        val list = ConversationParser.parse(raw)
+        assertEquals(2, list.size)
+        assertEquals("primeira linha\nsegunda linha\n\nquarta linha", list[0].text)
+        assertEquals("curta", list[1].text)
+    }
+
+    @Test
+    fun conversa_aviso_do_sistema_nao_vira_mensagem() {
+        val raw = "29/11/2026 00:59 - As mensagens e as ligações são protegidas. Ninguém de fora pode ler\n29/11/2026 01:00 - Ana: oi\n29/11/2026 01:01 - Beto: oi"
+        val list = ConversationParser.parse(raw)
+        assertEquals(listOf("oi", "oi"), list.map { it.text })
+    }
+
+    @Test
+    fun conversa_texto_sem_formato_vira_uma_mensagem() {
+        val list = ConversationParser.parse("  vamos almoçar hoje?\ncom o pessoal  ")
+        assertEquals(1, list.size)
+        assertEquals("vamos almoçar hoje?\ncom o pessoal", list[0].text)
+        assertEquals(null, list[0].author)
+        assertTrue(!ConversationParser.isConversation(list))
+        assertTrue(ConversationParser.parse("   \n \n").isEmpty())
+    }
+
+    @Test
+    fun conversa_marcar_quem_sou_eu() {
+        val list = ConversationParser.parse("[29/11/2026, 00:59] Ana: oi\n[29/11/2026, 01:00] Beto: e aí\n[29/11/2026, 01:01] Ana: tudo?")
+        val comoBeto = ConversationParser.markMe(list, "Beto")
+        assertEquals(listOf(false, true, false), comoBeto.map { it.fromMe })
+        val comoAna = ConversationParser.markMe(comoBeto, "Ana")
+        assertEquals(listOf(true, false, true), comoAna.map { it.fromMe })
+        // Mensagens sem autor (digitadas por mim) ficam como estão.
+        val misto = ConversationParser.markMe(listOf(Msg(true, "digitei"), Msg(false, "oi", "Ana")), "Beto")
+        assertEquals(listOf(true, false), misto.map { it.fromMe })
+    }
+
+    @Test
+    fun pedidoDeConversa() {
+        val msgs = listOf(Msg(false, "oi", "Ana"), Msg(false, "tudo bem?"), Msg(true, "tudo sim"))
+        val p = Prompts.conversation(msgs, null)
+        assertTrue(p.startsWith("Conversa, da mais antiga para a mais recente:\n\nAna: oi\nOutra pessoa: tudo bem?\nEu: tudo sim"))
+        assertTrue(p.contains("Pedido: escreva a minha próxima mensagem"))
+        assertTrue(!p.contains("Instrução extra"))
+        assertTrue(Prompts.conversation(msgs, " mais curto ").endsWith("Instrução extra: mais curto"))
+    }
+
+    @Test
+    fun pedidoDeConversaCortaOComecoEMantemAsRecentes() {
+        val msgs = List(400) { Msg(it % 2 == 0, "mensagem numero $it " + "x".repeat(60)) }
+        val p = Prompts.conversation(msgs, null)
+        assertTrue(p.length < Prompts.MAX_CONVERSATION_CHARS + 600)
+        assertTrue(p.contains("mensagem numero 399"))
+        assertTrue(!p.contains("mensagem numero 0 "))
+        val msgsDoPedido = Prompts.build("", "", Source.NONE, emptyList(), emptyList(), p)
+        assertEquals(p, msgsDoPedido[1].content)
     }
 }
