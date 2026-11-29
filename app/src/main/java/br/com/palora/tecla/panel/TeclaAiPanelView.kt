@@ -59,6 +59,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
@@ -157,6 +159,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private var sendIcon: ImageView? = null
     private var sendStateKey = Int.MIN_VALUE
     private var counterView: TextView? = null
+    private var suggestRow: LinearLayout? = null
+    private var suggestJob: Job? = null
 
     private val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
@@ -198,6 +202,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (!isOpen) return
         isOpen = false
         stopJob()
+        suggestJob?.cancel()
         field.blinking = false
         deleteDragStart = -1
         deleteDragPos = -1
@@ -330,6 +335,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 field.deleteBack()
                 updateSendButton()
                 updateCounter()
+                scheduleSuggestions()
                 return true
             }
             code == Constants.CODE_ENTER || code == '\n'.code -> {
@@ -340,8 +346,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 pasteIntoField()
                 return true
             }
-            code == KeyCode.ARROW_LEFT -> return field.moveCaret(-1)
-            code == KeyCode.ARROW_RIGHT -> return field.moveCaret(1)
+            code == KeyCode.ARROW_LEFT -> return field.moveCaret(-1).also { if (it) scheduleSuggestions() }
+            code == KeyCode.ARROW_RIGHT -> return field.moveCaret(1).also { if (it) scheduleSuggestions() }
             code >= 32 -> {
                 insertIntoField(String(Character.toChars(code)))
                 return true
@@ -355,6 +361,99 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (mode == Mode.HISTORY) return true
         insertIntoField(text)
         return true
+    }
+
+    // ---------------------------------------------------------------- sugestões de palavras
+
+    private fun isWordChar(c: Char) = c.isLetter() || c == '\'' || c == '’'
+
+    /** Início e fim da palavra em que o cursor está (ou que acabou de ser digitada); start == end se não há. */
+    private fun wordBounds(value: String, caret: Int): Pair<Int, Int> {
+        val c = caret.coerceIn(0, value.length)
+        var start = c
+        while (start > 0 && isWordChar(value[start - 1])) start--
+        var end = c
+        while (end < value.length && isWordChar(value[end])) end++
+        // aspas simples soltas nas pontas não fazem parte da palavra
+        while (start < end && (value[start] == '\'' || value[start] == '’')) start++
+        while (end > start && (value[end - 1] == '\'' || value[end - 1] == '’')) end--
+        if (start >= c || end - start > MAX_SUGGEST_WORD) return c to c
+        return start to end
+    }
+
+    /** Busca as sugestões da palavra sob o cursor fora da thread principal (espera 80 ms; a busca anterior é cancelada). */
+    private fun scheduleSuggestions() {
+        suggestJob?.cancel()
+        val row = suggestRow ?: return
+        if (mode == Mode.SESSIONS || mode == Mode.HISTORY) {
+            row.visibility = GONE
+            return
+        }
+        val value = field.value
+        val caret = field.caret
+        row.visibility = if (value.isEmpty()) GONE else VISIBLE
+        val h = host
+        val (start, end) = wordBounds(value, caret)
+        if (h == null || start >= end) {
+            row.removeAllViews()
+            return
+        }
+        val word = value.substring(start, end)
+        val before = value.substring(maxOf(0, start - 200), start)
+        suggestJob = scope.launch {
+            delay(80)
+            val list = try {
+                withContext(Dispatchers.Default) { h.suggestionsFor(word, before) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emptyList()
+            }
+            // O texto pode ter mudado enquanto a busca rodava: só mostra se ainda é a mesma palavra.
+            if (field.value == value && field.caret == caret) showSuggestions(list.take(3), value, start, end, word)
+        }
+    }
+
+    private fun showSuggestions(list: List<String>, snapshot: String, start: Int, end: Int, word: String) {
+        val row = suggestRow ?: return
+        row.removeAllViews()
+        list.forEachIndexed { i, s ->
+            val isTyped = s == word
+            row.addView(TextView(context).apply {
+                text = s
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTextColor(if (isTyped) palette.muted else palette.text)
+                typeface = medium
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(8), 0, dp(8), 0)
+                background = rippled(round(palette.surface, 16f), 16f)
+                contentDescription = "Trocar por $s"
+                layoutParams = LayoutParams(0, dp(32), 1f).apply { if (i > 0) marginStart = dp(6) }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    applySuggestion(s, snapshot, start, end)
+                }
+            })
+        }
+    }
+
+    /** Troca a palavra (do começo ao fim dela) pela sugestão e um espaço. */
+    private fun applySuggestion(suggestion: String, snapshot: String, start: Int, end: Int) {
+        val v = field.value
+        if (v != snapshot || start < 0 || start > end || end > v.length) return
+        val consumeSpace = end < v.length && v[end] == ' '
+        val to = if (consumeSpace) end + 1 else end
+        if (v.length - (to - start) + suggestion.length + 1 > maxFieldChars()) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            return
+        }
+        field.replaceRange(start, to, "$suggestion ")
+        updateSendButton()
+        updateCounter()
+        scheduleSuggestions()
     }
 
     /** Cola o que está na área de transferência no cursor do campo. */
@@ -393,9 +492,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (piece.length < text.length) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         updateSendButton()
         updateCounter()
+        scheduleSuggestions()
     }
 
-    fun onMoveCursor(steps: Int): Boolean = isOpen && field.moveCaret(steps)
+    fun onMoveCursor(steps: Int): Boolean = isOpen && field.moveCaret(steps).also { if (it) scheduleSuggestions() }
 
     fun onMoveDeletePointer(stepsX: Int, stepsY: Int) {
         if (field.isEmpty()) return
@@ -417,6 +517,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         deleteDragPos = -1
         updateSendButton()
         updateCounter()
+        scheduleSuggestions()
     }
 
     private fun maxFieldChars() = if (mode == Mode.SESSIONS) TeclaSessions.MAX_NAME else MAX_PROMPT_CHARS
@@ -1129,6 +1230,14 @@ class TeclaAiPanelView @JvmOverloads constructor(
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         counterView = counter
+        val suggest = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = if (field.isEmpty()) GONE else VISIBLE
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(36))
+        }
+        suggestRow = suggest
+        wrap.addView(suggest)
         wrap.addView(counter)
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -1192,6 +1301,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         row.addView(send)
         updateSendButton()
         updateCounter()
+        scheduleSuggestions()
         return wrap
     }
 
@@ -1426,6 +1536,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         private const val MAX_FIELD_CHARS = 8000
         private const val MAX_PROMPT_CHARS = 6000
         private const val MAX_RECENT_CLIPS = 15
+        private const val MAX_SUGGEST_WORD = 40
         private const val RECENT_CLIP_MS = 10 * 60 * 1000L
 
         private val REFINE = listOf(
