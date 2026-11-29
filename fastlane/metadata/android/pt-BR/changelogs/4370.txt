@@ -1,0 +1,8 @@
+Tecla 1.1.0
+
+• Modo conversa no painel de IA: junte várias mensagens (suas e da outra pessoa) e peça a sugestão de resposta. Dá para colar uma conversa copiada do WhatsApp (separa quem disse o quê), montar mensagem a mensagem (bom para o Instagram) ou escolher entre os itens copiados. O rascunho fica guardado mesmo se o teclado fechar.
+• Campo "Diga o que fazer com o texto…": não pula mais com texto longo, aceita até 6.000 caracteres (com contador perto do limite), tem botão de colar, a tecla de colar cola nele e a lista "Copiados" insere itens recentes.
+• Sugestões de palavras do dicionário do teclado acima do campo do painel, para corrigir enquanto digita.
+• Histórico da área de transferência completo por padrão, com limite de itens ajustável (50 a 1000; padrão 200) e contador "37 de 200 itens" no próprio histórico. Ajuste no app, aba Teclado.
+• Visual novo do teclado, plano e simples no estilo Samsung (temas Tecla Claro e Tecla Escuro). Quem usava o tema padrão passa para o novo automaticamente; os outros temas continuam disponíveis.
+• Botão voltar do celular volta um passo no painel em vez de fechá-lo.

@@ -117,9 +117,16 @@ jobs:
           nome="Tecla-${versao}-${GITHUB_SHA::7}.apk"
           cp "$apk" "$nome"
           tag="v${versao}-${GITHUB_SHA::7}"
+          codigo="$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)"
+          notas="fastlane/metadata/android/pt-BR/changelogs/${codigo}.txt"
+          if [ -f "$notas" ]; then
+            { cat "$notas"; echo; echo "Instale baixando o arquivo .apk pelo celular; ele atualiza por cima da versão anterior."; } > notas.md
+          else
+            echo "APK gerado pela CI. Instale baixando o arquivo .apk pelo celular." > notas.md
+          fi
           gh release create "$tag" "$nome" --target "$GITHUB_SHA" --prerelease \
             --title "Tecla ${versao} (${GITHUB_SHA::7})" \
-            --notes "APK gerado pela CI. Instale baixando o arquivo .apk pelo celular."
+            --notes-file notas.md
           echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
 
       - name: Marcar a execução como falha se os testes falharam
