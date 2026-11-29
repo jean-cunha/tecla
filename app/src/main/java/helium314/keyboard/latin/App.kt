@@ -31,6 +31,8 @@ class App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Tecla: troca o visual para o padrão Samsung (uma vez) antes de qualquer tema ser montado
+        br.com.palora.tecla.keyboard.KeyboardPrefs.applySamsungDesignMigration(this)
         LanguagePacks.init(this)
         DebugFlags.init(this)
         Settings.init(this)

@@ -58,6 +58,7 @@ class TeclaActivity : ComponentActivity() {
         settings = TeclaSettings(this)
         history = TeclaHistory(this)
         sessions = TeclaSessions(this)
+        KeyboardPrefs.applySamsungDesignMigration(this)
         KeyboardPrefs.applyFirstRunDefaults(this)
         state = load()
         val view = ComposeView(this)

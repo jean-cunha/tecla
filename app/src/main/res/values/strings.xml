@@ -1333,6 +1333,9 @@ New dictionary:
     <string name="theme_name_violette" tools:keep="@string/theme_name_violette">Violette</string>
     <!-- Theme name for user-defined theme -->
     <string name="theme_name_user" tools:keep="@string/theme_name_user">User-Defined</string>
+    <!-- Theme names for the Tecla Samsung-style themes -->
+    <string name="theme_name_tecla_samsung" tools:keep="@string/theme_name_tecla_samsung">Tecla Claro</string>
+    <string name="theme_name_tecla_samsung_dark" tools:keep="@string/theme_name_tecla_samsung_dark">Tecla Escuro</string>
     <!-- Theme name for LeanBitLab Light theme -->
     <string name="theme_name_leanbitlab_light" tools:keep="@string/theme_name_leanbitlab_light">LeanBitLab Light</string>
     <!-- Theme name for LeanBitLab Dark theme -->

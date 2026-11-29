@@ -825,6 +825,8 @@
     <string name="prefs_keypress_vibration_amplitude_settings">Força da vibração ao pressionar tecla</string>
     <string name="user_dict_clear_all_confirmation">Tem a certeza de que pretende limpar todas as palavras deste dicionário?</string>
     <string name="theme_name_mint_and_pink">Menta e Rosa</string>
+    <string name="theme_name_tecla_samsung">Tecla Claro</string>
+    <string name="theme_name_tecla_samsung_dark">Tecla Escuro</string>
     <string name="theme_name_leanbitlab_light">LeanBitLab Claro</string>
     <string name="theme_name_leanbitlab_dark">LeanBitLab Escuro</string>
     <string name="sponsor_dialog_title">Patrocinar este projeto</string>

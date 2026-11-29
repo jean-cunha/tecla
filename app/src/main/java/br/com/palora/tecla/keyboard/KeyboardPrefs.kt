@@ -5,11 +5,13 @@
 package br.com.palora.tecla.keyboard
 
 import android.content.Context
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.core.content.edit
 import br.com.palora.tecla.core.Providers
 import br.com.palora.tecla.core.TeclaSettings
 import com.leanbitlab.leantype.voice.VoiceConstants
+import helium314.keyboard.keyboard.KeyboardTheme
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.common.Constants.Separators
 import helium314.keyboard.latin.settings.Defaults
@@ -121,6 +123,39 @@ object KeyboardPrefs {
         if (tecla.getBoolean("keyboard_defaults_applied", false)) return
         if (!ctx.prefs().contains(Settings.PREF_TOOLBAR_KEYS)) applyPreset(ctx, Preset.ESSENCIAL)
         tecla.edit { putBoolean("keyboard_defaults_applied", true) }
+    }
+
+    /**
+     * Migração única para o visual plano estilo Samsung: quem ainda está nos padrões antigos do LeanType
+     * (cores dinâmicas/claro/escuro e raios 10/25/25) passa para os novos. O que o usuário já mudou fica como está.
+     * Roda antes de o teclado montar o tema (chamada no início do App.onCreate).
+     */
+    fun applySamsungDesignMigration(ctx: Context) {
+        val tecla = ctx.getSharedPreferences("tecla", Context.MODE_PRIVATE)
+        if (tecla.getBoolean("tecla_design_samsung_v1", false)) return
+        val prefs = ctx.prefs()
+        val all = prefs.all
+        val oldDay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) KeyboardTheme.THEME_DYNAMIC else KeyboardTheme.THEME_LIGHT
+        val oldNight = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) KeyboardTheme.THEME_DYNAMIC else KeyboardTheme.THEME_DARK
+        fun isOldString(key: String, old: String): Boolean {
+            val v = all[key] ?: return true
+            return v == old
+        }
+        fun isOldFloat(key: String, old: Float): Boolean {
+            val v = all[key] ?: return true
+            return v is Number && v.toFloat() == old
+        }
+        prefs.edit {
+            if (isOldString(Settings.PREF_THEME_COLORS, oldDay))
+                putString(Settings.PREF_THEME_COLORS, KeyboardTheme.THEME_TECLA_SAMSUNG)
+            if (isOldString(Settings.PREF_THEME_COLORS_NIGHT, oldNight))
+                putString(Settings.PREF_THEME_COLORS_NIGHT, KeyboardTheme.THEME_TECLA_SAMSUNG_DARK)
+            // raios antigos: 10 / 25 / 25. Os novos padrões são todos 10, então basta apagar o valor guardado.
+            if (isOldFloat(Settings.PREF_KEY_BORDER_RADIUS, 10f)) remove(Settings.PREF_KEY_BORDER_RADIUS)
+            if (isOldFloat(Settings.PREF_KEY_BORDER_RADIUS_FUNCTIONAL, 25f)) remove(Settings.PREF_KEY_BORDER_RADIUS_FUNCTIONAL)
+            if (isOldFloat(Settings.PREF_KEY_BORDER_RADIUS_ACTION, 25f)) remove(Settings.PREF_KEY_BORDER_RADIUS_ACTION)
+        }
+        tecla.edit { putBoolean("tecla_design_samsung_v1", true) }
     }
 
     // ------------------------------------------------------------------ liga/desliga

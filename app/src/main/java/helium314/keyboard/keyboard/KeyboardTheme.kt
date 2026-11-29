@@ -49,6 +49,8 @@ private constructor(val themeId: Int, val mStyleId: Int) {
         const val STYLE_ROUNDED = "Rounded"
 
         // new themes that are just colors
+        const val THEME_TECLA_SAMSUNG = "tecla_samsung"
+        const val THEME_TECLA_SAMSUNG_DARK = "tecla_samsung_dark"
         const val THEME_LIGHT = "light"
         const val THEME_LEANBITLAB_LIGHT = "leanbitlab_light"
         const val THEME_LEANBITLAB_DARK = "leanbitlab_dark"
@@ -68,6 +70,8 @@ private constructor(val themeId: Int, val mStyleId: Int) {
         const val THEME_SAND = "sand"
         const val THEME_VIOLETTE = "violette"
         fun getAvailableDefaultColors(prefs: SharedPreferences, isNight: Boolean) = listOfNotNull(
+            if (!isNight) THEME_TECLA_SAMSUNG else null,
+            THEME_TECLA_SAMSUNG_DARK,
             if (!isNight) THEME_LIGHT else null,
             if (!isNight) THEME_LEANBITLAB_LIGHT else null,
             THEME_LEANBITLAB_DARK,
@@ -159,6 +163,34 @@ private constructor(val themeId: Int, val mStyleId: Int) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) DynamicColors(context, themeStyle, hasBorders, backgroundImage)
                     else getThemeColors(THEME_LIGHT, themeStyle, context, prefs, isNight)
                 }
+                THEME_TECLA_SAMSUNG -> DefaultColors(
+                    themeStyle,
+                    hasBorders,
+                    "#C8CAD2".toColorInt(), // Accent (enter): da família das teclas funcionais, só um pouco mais escuro
+                    "#EEEFF2".toColorInt(), // Background
+                    "#FFFFFF".toColorInt(), // Key Bg
+                    "#DCDDE2".toColorInt(), // Functional Key
+                    "#FFFFFF".toColorInt(), // Spacebar
+                    "#1A1A1A".toColorInt(), // Text
+                    "#8C8E94".toColorInt(), // Hint
+                    gesture = "#5B7CFA".toColorInt(),
+                    keyboardBackground = backgroundImage,
+                    toolbarKeyOverride = "#5F6368".toColorInt(),
+                )
+                THEME_TECLA_SAMSUNG_DARK -> DefaultColors(
+                    themeStyle,
+                    hasBorders,
+                    "#4A4A4D".toColorInt(), // Accent (enter)
+                    "#161618".toColorInt(), // Background
+                    "#3A3A3C".toColorInt(), // Key Bg
+                    "#2A2A2C".toColorInt(), // Functional Key
+                    "#3A3A3C".toColorInt(), // Spacebar
+                    "#F2F2F2".toColorInt(), // Text
+                    "#9A9A9F".toColorInt(), // Hint
+                    gesture = "#8AB4F8".toColorInt(),
+                    keyboardBackground = backgroundImage,
+                    toolbarKeyOverride = "#B0B0B5".toColorInt(),
+                )
                 THEME_LEANBITLAB_LIGHT -> DefaultColors(
                     themeStyle,
                     hasBorders,
