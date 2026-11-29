@@ -195,7 +195,8 @@ class ClipboardDao private constructor(private val db: Database) {
      */
     @Synchronized
     fun trimToMaxItems() {
-        val max = Settings.getValues()?.mClipboardHistoryMaxItems ?: return // sem valores carregados, não corta
+        // sem valores carregados (getValues lança exceção), não corta
+        val max = runCatching { Settings.getValues().mClipboardHistoryMaxItems }.getOrNull() ?: return
         val ids = idsToTrim(cache.map { ClipRef(it.id, it.timeStamp, it.isPinned) }, max)
         if (ids.isEmpty()) return
         val idSet = ids.toSet()
