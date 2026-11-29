@@ -2,7 +2,7 @@ name: Tecla
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 concurrency:
@@ -74,9 +74,11 @@ jobs:
         if: steps.testes.outcome == 'failure'
         run: |
           grep -E '^e: |^w: .*(error|unresolved)|FAILED|Execution failed for task|Exception|expected' test.log | head -150 || true
+          # Também como anotações, para dar para ler os erros sem baixar o log.
+          grep -E '^e: |FAILED|Exception|expected' test.log | head -40 | sed 's/^/::error::/' || true
 
       - name: Capturas na branch "capturas"
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           pasta=app/build/capturas
           if ls "$pasta"/*.png > /dev/null 2>&1; then
@@ -103,8 +105,10 @@ jobs:
         if: failure()
         run: |
           grep -E '^e: |^w: .*(error|unresolved)|FAILED|Execution failed for task|ERROR|error:' build.log | head -150 || true
+          grep -E '^e: |ERROR|error:' build.log | head -40 | sed 's/^/::error::/' || true
 
       - name: Publicar o APK numa Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
