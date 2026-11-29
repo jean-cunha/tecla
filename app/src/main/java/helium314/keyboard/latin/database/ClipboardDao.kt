@@ -69,6 +69,7 @@ class ClipboardDao private constructor(private val db: Database) {
             return
         }
         insertNewEntry(timestamp, pinned, text, imageUri)
+        trimToMaxItems()
     }
 
     @Synchronized
@@ -188,8 +189,26 @@ class ClipboardDao private constructor(private val db: Database) {
         listener?.onClipInserted(cache.indexOf(entry))
     }
 
+    /**
+     * Apaga os itens não fixados mais antigos que passam do limite de quantidade (fixados não contam).
+     * Funciona com o histórico aberto: avisa o listener pelo mesmo caminho das outras remoções.
+     */
+    @Synchronized
+    fun trimToMaxItems() {
+        val max = Settings.getValues()?.mClipboardHistoryMaxItems ?: return // sem valores carregados, não corta
+        val ids = idsToTrim(cache.map { ClipRef(it.id, it.timeStamp, it.isPinned) }, max)
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        val firstIndex = cache.indexOfFirst { it.id in idSet }
+        val removedCount = cache.count { it.id in idSet }
+        cache.removeAll { it.id in idSet }
+        db.writableDatabase.delete(TABLE, "$COLUMN_ID IN (${ids.joinToString(",")})", null)
+        listener?.onClipsRemoved(firstIndex, removedCount)
+    }
+
     @Synchronized
     fun clearOldClips(now: Boolean = false) {
+        if (now) trimToMaxItems()
         if (listener != null)
             return // never clear when clipboard is visible
         if (!now && lastClearOldClips > SystemClock.elapsedRealtime() - 5 * 1000)

@@ -19,6 +19,18 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- Contador discreto: itens do histórico, limite, fixados e retenção -->
+        <TextView
+            android:id="@+id/clipboard_count_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="2dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="11sp"
+            android:alpha="0.7" />
+
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"

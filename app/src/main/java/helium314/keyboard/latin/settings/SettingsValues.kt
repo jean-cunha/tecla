@@ -121,6 +121,7 @@ open class SettingsValues(
     val mPreserveSpaceBeforePunctuation: Boolean
     val mClipboardHistoryEnabled: Boolean
     val mClipboardHistoryRetentionTime: Long
+    val mClipboardHistoryMaxItems: Int
     val mClipboardHistoryPinnedFirst: Boolean
     val mClipboardFoldPinned: Boolean
     val mOneHandedModeEnabled: Boolean
@@ -461,6 +462,8 @@ open class SettingsValues(
         mPreserveSpaceBeforePunctuation = prefs.getBoolean(Settings.PREF_PRESERVE_SPACE_BEFORE_PUNCTUATION, Defaults.PREF_PRESERVE_SPACE_BEFORE_PUNCTUATION)
         mClipboardHistoryEnabled = prefs.getBoolean(Settings.PREF_ENABLE_CLIPBOARD_HISTORY, Defaults.PREF_ENABLE_CLIPBOARD_HISTORY)
         mClipboardHistoryRetentionTime = prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME).toLong()
+        mClipboardHistoryMaxItems = prefs.getInt(Settings.PREF_CLIPBOARD_HISTORY_MAX_ITEMS, Defaults.PREF_CLIPBOARD_HISTORY_MAX_ITEMS)
+            .coerceIn(Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MIN, Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MAX)
         mClipboardHistoryPinnedFirst = prefs.getBoolean(Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST, Defaults.PREF_CLIPBOARD_HISTORY_PINNED_FIRST)
         mClipboardFoldPinned = prefs.getBoolean(Settings.PREF_CLIPBOARD_FOLD_PINNED, Defaults.PREF_CLIPBOARD_FOLD_PINNED)
         mOneHandedModeEnabled = Settings.readOneHandedModeEnabled(prefs, isLandscape, mIsSplitKeyboardEnabled)

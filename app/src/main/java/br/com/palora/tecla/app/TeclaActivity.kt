@@ -121,6 +121,7 @@ class TeclaActivity : ComponentActivity() {
             glide = glide,
             glideEnabled = KeyboardPrefs.glideEnabled(this),
             voiceEnabled = KeyboardPrefs.voiceEnabled(this),
+            clipboardMax = KeyboardPrefs.clipboardMaxItems(this),
         )
     }
 
@@ -252,6 +253,10 @@ class TeclaActivity : ComponentActivity() {
         },
         setToggle = { pref, value ->
             KeyboardPrefs.toggles.firstOrNull { it.pref == pref }?.let { KeyboardPrefs.setToggle(this, it, value) }
+            refresh()
+        },
+        setClipboardMax = { n ->
+            KeyboardPrefs.setClipboardMaxItems(this, n)
             refresh()
         },
         installGlide = { installGlide() },

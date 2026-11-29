@@ -134,6 +134,7 @@ fun PreferencesScreen(
             R.string.settings_category_clipboard_history,
             Settings.PREF_ENABLE_CLIPBOARD_HISTORY,
             if (clipboardHistoryEnabled) Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME else null,
+            if (clipboardHistoryEnabled) Settings.PREF_CLIPBOARD_HISTORY_MAX_ITEMS else null,
             if (clipboardHistoryEnabled) Settings.PREF_CLIPBOARD_SKIP_SENSITIVE else null,
             if (clipboardHistoryEnabled) Settings.PREF_EXPAND_FINE_TUNE_CLIPBOARD else null,
             if (clipboardHistoryEnabled && fineTuneClipboardExpanded)
@@ -321,6 +322,17 @@ fun createPreferencesSettings(context: Context) = listOf(
                 else stringResource(R.string.abbreviation_unit_minutes, it.toString())
             },
             range = 1f..121f,
+        ) { ClipboardDao.getInstance(ctx)?.clearOldClips(true) }
+    },
+    Setting(context, Settings.PREF_CLIPBOARD_HISTORY_MAX_ITEMS, R.string.clipboard_history_max_items) { setting ->
+        val ctx = LocalContext.current
+        SliderPreference(
+            name = setting.title,
+            key = setting.key,
+            default = Defaults.PREF_CLIPBOARD_HISTORY_MAX_ITEMS,
+            description = { stringResource(R.string.clipboard_history_max_items_value, it.toString()) },
+            range = Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MIN.toFloat()..Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MAX.toFloat(),
+            stepSize = 10,
         ) { ClipboardDao.getInstance(ctx)?.clearOldClips(true) }
     },
     Setting(context, Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST, R.string.clipboard_history_pinned_first) {
