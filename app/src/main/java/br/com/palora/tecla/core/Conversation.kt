@@ -18,7 +18,8 @@ data class Msg(val fromMe: Boolean, val text: String, val author: String? = null
  * - "[29/11/2026, 00:59] Nome: texto" (iPhone, com ou sem segundos, ano com 2 ou 4 dígitos);
  * - "[00:59, 29/11/2026] Nome: texto";
  * - "29/11/2026 00:59 - Nome: texto" (exportação do Android).
- * Linhas sem cabeçalho continuam a mensagem anterior. Texto sem nenhum cabeçalho vira uma mensagem só.
+ * Linhas sem cabeçalho continuam a mensagem anterior; texto antes do primeiro cabeçalho vira uma mensagem sem autor.
+ * Texto sem nenhum cabeçalho vira uma mensagem só.
  * Kotlin puro (sem Android) para testar na JVM.
  */
 object ConversationParser {
@@ -41,14 +42,17 @@ object ConversationParser {
     private class Draft(val author: String, val text: StringBuilder)
 
     fun parse(raw: String): List<Msg> {
-        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+        // Formatos 12h do iOS/Android em inglês vêm com espaço estreito (U+202F) ou sem quebra (U+00A0) antes de AM/PM.
+        val normalized = raw.replace('\u202f', ' ').replace('\u00a0', ' ')
+            .replace("\r\n", "\n").replace('\r', '\n')
         val drafts = mutableListOf<Draft>()
+        val preamble = StringBuilder()
         var current: Draft? = null
         var sawHeader = false
 
         for (rawLine in normalized.split('\n')) {
             // O WhatsApp põe marcas invisíveis de direção no começo das linhas.
-            val line = rawLine.trimStart('‎', '‏', '‪', '‫', '‬', '‭', '﻿')
+            val line = rawLine.trimStart('\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\ufeff')
             val full = fullHeaders.firstNotNullOfOrNull { it.find(line) }
             if (full != null) {
                 sawHeader = true
@@ -56,10 +60,17 @@ object ConversationParser {
                 current = started
                 drafts.add(started)
             } else if (systemLines.any { it.matches(line) }) {
-                sawHeader = true
-                current = null
+                // Sem mensagem em andamento é um aviso do sistema; com uma, é parte do texto dela (data e hora citadas).
+                val c = current
+                if (c != null) {
+                    c.text.append('\n').append(line)
+                } else {
+                    sawHeader = true
+                }
             } else {
-                current?.text?.append('\n')?.append(line)
+                val c = current
+                if (c != null) c.text.append('\n').append(line)
+                else if (!sawHeader) preamble.append(line).append('\n')
             }
         }
 
@@ -67,13 +78,37 @@ object ConversationParser {
             val all = normalized.trim()
             return if (all.isEmpty()) emptyList() else listOf(Msg(false, all))
         }
-        return drafts
+        val msgs = drafts
             .map { Msg(false, it.text.toString().trim(), it.author.ifBlank { null }) }
             .filter { it.text.isNotEmpty() }
+        val before = preamble.toString().trim()
+        return if (before.isNotEmpty() && msgs.isNotEmpty()) listOf(Msg(false, before)) + msgs else msgs
     }
 
-    /** Duas ou mais mensagens, todas com autor: parece uma conversa copiada do WhatsApp. */
-    fun isConversation(list: List<Msg>): Boolean = list.size >= 2 && list.all { it.author != null }
+    /**
+     * Duas ou mais mensagens com autor: parece uma conversa copiada do WhatsApp. Uma primeira mensagem sem autor
+     * (texto que veio antes do primeiro cabeçalho, por exemplo uma seleção cortada no meio) é aceita.
+     */
+    fun isConversation(list: List<Msg>): Boolean {
+        val rest = if (list.firstOrNull()?.author == null) list.drop(1) else list
+        return rest.size >= 2 && rest.all { it.author != null }
+    }
+
+    /**
+     * Só as mensagens de [incoming] que ainda não estão em [existing]: acha o maior k em que os últimos k de
+     * [existing] têm o mesmo texto (sem espaços nas pontas) que os primeiros k de [incoming] e devolve o resto.
+     * Assim colar de novo uma conversa já atualizada acrescenta só o que é novo.
+     */
+    fun mergeNew(existing: List<Msg>, incoming: List<Msg>): List<Msg> {
+        val old = existing.map { it.text.trim() }
+        val new = incoming.map { it.text.trim() }
+        var k = minOf(old.size, new.size)
+        while (k > 0) {
+            if (old.subList(old.size - k, old.size) == new.subList(0, k)) break
+            k--
+        }
+        return incoming.drop(k)
+    }
 
     /** Autores, na ordem em que aparecem. */
     fun authors(list: List<Msg>): List<String> = list.mapNotNull { it.author }.distinct()
@@ -89,7 +124,7 @@ data class ConversationState(val msgs: List<Msg>, val me: String?)
 /**
  * Guarda o rascunho em filesDir/tecla_conversa.json para sobreviver a fechar o painel ou o teclado
  * (no Instagram se copia uma mensagem, volta, copia outra...). A escrita roda fora da thread principal,
- * numa fila única (as gravações saem na ordem em que foram pedidas).
+ * numa fila única (as gravações saem na ordem em que foram pedidas; a leitura em [loadAsync] usa a mesma fila).
  */
 object ConversationDraft {
     const val MAX_MSGS = 200
@@ -116,6 +151,15 @@ object ConversationDraft {
         } catch (e: Exception) {
             ConversationState(emptyList(), null)
         }
+    }
+
+    /**
+     * Lê o rascunho na mesma fila das gravações (assim não lê dado velho com uma gravação pendente) e chama
+     * [onLoaded] na thread da fila: quem precisa da thread principal deve passar para ela.
+     */
+    fun loadAsync(context: Context, onLoaded: (ConversationState) -> Unit) {
+        val app = context.applicationContext
+        executor.execute { onLoaded(load(app)) }
     }
 
     /** Pede a gravação e volta na hora; quem grava é outra thread. */

@@ -16,6 +16,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.AttributeSet
@@ -24,6 +26,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
@@ -149,12 +152,23 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private var convMsgs = mutableListOf<Msg>()
     private var convMe: String? = null
     private var convLoaded = false
+    private var convLoading = false
+    private var convNeedMe = false
     private var convSpeakerMe = false
     private var convClipsOpen = false
     private var convClearConfirm = false
     private var convScroll: ScrollView? = null
     private var pendingConvScroll = -1
     private var previewConv = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    // Origem do Histórico, para o "voltar" retornar a ela
+    private var historyFrom = Mode.COMPOSE
+    private var historyFromConv = false
+    // Cache da conversa reconhecida no texto de origem (não reparsear a cada render)
+    private var srcConvKey: String? = null
+    private var srcConvValue: List<Msg>? = null
+    // Área de transferência lida uma vez ao abrir (e ao colar)
+    private var clipHasText = false
     private val clearConfirmReset = Runnable {
         if (convClearConfirm) {
             convClearConfirm = false
@@ -165,6 +179,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     // Pedido que veio do modo conversa: o texto da primeira mensagem do usuário e se o "voltar" retorna à conversa
     private var runPrompt: String? = null
     private var runFromConversation = false
+    private var runExtra: String? = null
 
     // Fileira "Copiados" aberta no COMPOSE
     private var clipsOpen = false
@@ -216,6 +231,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         clipsOpen = false
         convClipsOpen = false
         convClearConfirm = false
+        convNeedMe = false
         stopJob()
         resetRun()
         ensureConv()
@@ -313,6 +329,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         exchangeRecorded = false
         runPrompt = null
         runFromConversation = false
+        runExtra = null
     }
 
     // ---------------------------------------------------------------- origem do texto
@@ -324,6 +341,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val after = runCatching { ic?.getTextAfterCursor(MAX_FIELD_CHARS, 0)?.toString() }.getOrNull().orEmpty()
         val fieldText = before + selected + after
         val clip = readClipboard()
+        clipHasText = clip != null && clip.first.isNotBlank()
 
         val list = mutableListOf<Source>()
         if (selected.isNotBlank()) list += Source(SourceKind.SELECTION, selected)
@@ -348,7 +366,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip
         if (clip == null || clip.itemCount == 0) null else {
-            val text = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+            val text = clip.getItemAt(0).text?.toString().orEmpty()
             val time = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clip.description.timestamp else 0L
             text to time
         }
@@ -404,12 +422,35 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     // ---------------------------------------------------------------- modo conversa
 
+    /**
+     * Carrega o rascunho fora da thread principal, pela mesma fila que grava. Até terminar, a conversa fica
+     * "carregando" (chip sem contador); o que for adicionado nesse meio-tempo é preservado.
+     */
     private fun ensureConv() {
+        if (convLoaded || convLoading) return
+        convLoading = true
+        ConversationDraft.loadAsync(context) { st ->
+            mainHandler.post { onConvLoaded(st) }
+        }
+    }
+
+    private fun onConvLoaded(st: ConversationState) {
         if (convLoaded) return
+        convLoading = false
         convLoaded = true
-        val st = runCatching { ConversationDraft.load(context.applicationContext) }.getOrNull() ?: return
-        convMsgs = st.msgs.toMutableList()
-        convMe = st.me
+        val added = convMsgs.toList()
+        if (added.isEmpty()) {
+            convMsgs = st.msgs.toMutableList()
+            if (convMe == null) convMe = st.me
+        } else {
+            convMsgs = (st.msgs + added).takeLast(ConversationDraft.MAX_MSGS).toMutableList()
+            if (convMe == null) convMe = st.me
+            persistConv()
+        }
+        if (isOpen && (mode == Mode.COMPOSE || mode == Mode.CONVERSATION)) {
+            if (mode == Mode.CONVERSATION) pendingConvScroll = -1
+            render()
+        }
     }
 
     private fun persistConv() {
@@ -420,7 +461,12 @@ class TeclaAiPanelView @JvmOverloads constructor(
     /** Texto de origem que parece uma conversa copiada do WhatsApp (2 ou mais mensagens com autor). */
     private fun sourceConversation(): List<Msg>? {
         if (source.kind == SourceKind.NONE || source.text.length < 20) return null
-        return ConversationParser.parse(source.text).takeIf { ConversationParser.isConversation(it) }
+        val text = source.text
+        if (text == srcConvKey) return srcConvValue
+        val parsed = ConversationParser.parse(text.takeLast(MAX_SOURCE_PARSE_CHARS)).takeIf { ConversationParser.isConversation(it) }
+        srcConvKey = text
+        srcConvValue = parsed
+        return parsed
     }
 
     private fun openConversation(initial: List<Msg>? = null) {
@@ -428,6 +474,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         stopJob()
         running = false
         convClipsOpen = false
+        convNeedMe = false
         mode = Mode.CONVERSATION
         field.setValue("")
         if (initial != null) addMsgs(initial, rerender = false)
@@ -437,14 +484,16 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     /**
      * Acrescenta mensagens ao rascunho (as mais antigas saem acima de [ConversationDraft.MAX_MSGS]).
-     * Com [skipRepeat], ignora se as mensagens novas já são o final do rascunho.
+     * Com [skipRepeat], só entra o que ainda não está no rascunho ([ConversationParser.mergeNew]): colar de novo
+     * uma conversa atualizada acrescenta só as mensagens novas.
      */
     private fun addMsgs(list: List<Msg>, skipRepeat: Boolean = true, rerender: Boolean = true): Boolean {
-        val fresh = list
+        val all = list
             .map { it.copy(text = it.text.trim().take(ConversationDraft.MAX_MSG_CHARS)) }
             .filter { it.text.isNotEmpty() }
-        if (fresh.isEmpty()) return false
-        if (skipRepeat && convMsgs.size >= fresh.size && convMsgs.takeLast(fresh.size).map { it.text } == fresh.map { it.text }) {
+        if (all.isEmpty()) return false
+        val fresh = if (skipRepeat) ConversationParser.mergeNew(convMsgs, all) else all
+        if (fresh.isEmpty()) {
             toast("Já está na conversa.")
             return false
         }
@@ -477,6 +526,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     /** Marca (ou desmarca, se já era) todas as mensagens daquele autor como minhas. */
     private fun setMe(name: String) {
+        convNeedMe = false
         convMe = if (convMe == name) null else name
         convMsgs = ConversationParser.markMe(convMsgs, convMe ?: "").toMutableList()
         persistConv()
@@ -496,6 +546,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         convClearConfirm = false
         convMsgs.clear()
         convMe = null
+        convNeedMe = false
         convClipsOpen = false
         persistConv()
         pendingConvScroll = -1
@@ -505,6 +556,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     /** Cola o que está copiado: várias mensagens com autor entram todas; senão, uma mensagem de quem está falando. */
     private fun convPaste() {
         val clip = readClipboard()?.first.orEmpty().trim()
+        clipHasText = clip.isNotEmpty()
         if (clip.isEmpty()) {
             toast("Não há texto copiado.")
             return
@@ -527,10 +579,20 @@ class TeclaAiPanelView @JvmOverloads constructor(
         return recentClips().map { it.trim() }.filter { it.isNotEmpty() && it !in have }.distinct()
     }
 
-    private fun suggestReply() {
+    /** [extraText]: instrução extra já em mãos (ex.: o que foi digitado depois de um erro); senão, o texto do campo. */
+    private fun suggestReply(extraText: String? = null) {
         if (running || convMsgs.isEmpty()) return
-        val extra = field.value.trim().ifEmpty { null }
+        // Conversa colada com 2+ autores e nenhum meu: não dá para saber quem responde. Pede para marcar "Eu sou".
+        if (ConversationParser.authors(convMsgs).size >= 2 && convMsgs.none { it.fromMe }) {
+            convNeedMe = true
+            toast("Toque no seu nome em “Eu sou”")
+            renderKeepScroll()
+            return
+        }
+        convNeedMe = false
+        val extra = (extraText ?: field.value).trim().ifEmpty { null }
         val prompt = Prompts.conversation(convMsgs.toList(), extra)
+        runExtra = extra
         startRun("Conversa", "chat", extra.orEmpty(), prompt)
     }
 
@@ -542,7 +604,11 @@ class TeclaAiPanelView @JvmOverloads constructor(
         views += conversationList()
         val authors = ConversationParser.authors(convMsgs)
         if (authors.isNotEmpty()) {
-            views += chipsRow(authors.map { a -> Chip(a, null, active = a == convMe) { setMe(a) } }, "Eu sou:")
+            views += chipsRow(
+                authors.map { a -> Chip(a, null, active = a == convMe) { setMe(a) } },
+                "Eu sou:",
+                highlight = convNeedMe && convMe == null,
+            )
         }
         val fresh = freshClips()
         val tools = mutableListOf(
@@ -573,6 +639,11 @@ class TeclaAiPanelView @JvmOverloads constructor(
         suggest.isEnabled = has
         suggest.alpha = if (has) 1f else 0.45f
         views += suggest
+        views += text("Com texto no campo, ele vai como instrução extra ao tocar em Sugerir resposta.", 12f, palette.muted).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(5), dp(8), 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
         return views
     }
 
@@ -593,12 +664,31 @@ class TeclaAiPanelView @JvmOverloads constructor(
             ).apply { setPadding(0, dp(4), 0, 0) })
             col.addView(empty)
         }
-        convMsgs.forEachIndexed { i, m -> col.addView(convBubble(i, m)) }
+        // Só as últimas mensagens vão para a lista (o rascunho guarda até 200); as outras ficam como uma linha de aviso.
+        val hidden = (convMsgs.size - MAX_SHOWN_MSGS).coerceAtLeast(0)
+        if (hidden > 0) {
+            col.addView(text("+$hidden mensagens anteriores", 12f, palette.muted).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(2), 0, dp(8))
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            })
+        }
+        convMsgs.forEachIndexed { i, m -> if (i >= hidden) col.addView(convBubble(i, m)) }
         scroll.addView(col)
         convScroll = scroll
         val target = pendingConvScroll
         pendingConvScroll = -1
-        scroll.post { if (target < 0) scroll.fullScroll(View.FOCUS_DOWN) else scroll.scrollTo(0, target) }
+        // A rolagem é ajustada antes do primeiro desenho (e o ouvinte se remove), para a lista não piscar.
+        scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val vto = scroll.viewTreeObserver
+                if (vto.isAlive) vto.removeOnPreDrawListener(this)
+                val content = scroll.getChildAt(0) ?: return true
+                val max = (content.height - scroll.height).coerceAtLeast(0)
+                scroll.scrollTo(0, if (target < 0) max else target.coerceAtMost(max))
+                return true
+            }
+        })
         return scroll
     }
 
@@ -683,7 +773,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
         }
         val value = field.value
         val caret = field.caret
-        row.visibility = if (value.isEmpty()) GONE else VISIBLE
+        // INVISIBLE (e não GONE) reserva a altura: o painel não muda de tamanho enquanto se digita.
+        row.visibility = if (value.isEmpty()) INVISIBLE else VISIBLE
         val h = host
         val (start, end) = wordBounds(value, caret)
         if (h == null || start >= end) {
@@ -732,17 +823,23 @@ class TeclaAiPanelView @JvmOverloads constructor(
         }
     }
 
-    /** Troca a palavra (do começo ao fim dela) pela sugestão e um espaço. */
+    /**
+     * Troca a palavra (do começo ao fim dela) pela sugestão e um espaço. Sem espaço extra se o próximo caractere
+     * já é um espaço (que é aproveitado), outro espaço em branco ou pontuação.
+     */
     private fun applySuggestion(suggestion: String, snapshot: String, start: Int, end: Int) {
         val v = field.value
         if (v != snapshot || start < 0 || start > end || end > v.length) return
-        val consumeSpace = end < v.length && v[end] == ' '
+        val next = if (end < v.length) v[end] else null
+        val consumeSpace = next == ' '
         val to = if (consumeSpace) end + 1 else end
-        if (v.length - (to - start) + suggestion.length + 1 > maxFieldChars()) {
+        val addSpace = consumeSpace || next == null || !(next.isWhitespace() || next in NO_SPACE_BEFORE)
+        val replacement = if (addSpace) "$suggestion " else suggestion
+        if (v.length - (to - start) + replacement.length > maxFieldChars()) {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             return
         }
-        field.replaceRange(start, to, "$suggestion ")
+        field.replaceRange(start, to, replacement)
         updateSendButton()
         updateCounter()
         scheduleSuggestions()
@@ -751,6 +848,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     /** Cola o que está na área de transferência no cursor do campo. */
     private fun pasteIntoField() {
         val clip = readClipboard()?.first.orEmpty()
+        clipHasText = clip.isNotBlank()
         if (clip.isEmpty()) {
             toast("Não há texto copiado.")
             return
@@ -812,7 +910,12 @@ class TeclaAiPanelView @JvmOverloads constructor(
         scheduleSuggestions()
     }
 
-    private fun maxFieldChars() = if (mode == Mode.SESSIONS) TeclaSessions.MAX_NAME else MAX_PROMPT_CHARS
+    private fun maxFieldChars() = when (mode) {
+        Mode.SESSIONS -> TeclaSessions.MAX_NAME
+        // O mesmo limite por mensagem que addMsgs usa: nada digitado é cortado ao entrar no rascunho.
+        Mode.CONVERSATION -> ConversationDraft.MAX_MSG_CHARS
+        else -> MAX_PROMPT_CHARS
+    }
 
     private fun submitField() {
         val text = field.value.trim()
@@ -821,7 +924,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
             return
         }
         if (mode == Mode.CONVERSATION) {
-            // Enter no modo conversa adiciona a mensagem de quem está falando; a IA só é chamada em "Sugerir resposta".
+            // Enter no modo conversa adiciona a mensagem de quem está falando; a IA só é chamada em "Sugerir resposta"
+            // (e o texto do campo, se houver, vai como instrução extra).
             if (text.isNotEmpty() && addMsgs(listOf(Msg(convSpeakerMe, text)), skipRepeat = false, rerender = false)) {
                 field.setValue("")
                 render()
@@ -832,6 +936,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (text.isEmpty()) return
         if (mode == Mode.RESULT && resultText.isNotBlank() && error == null) {
             refine(text)
+        } else if (mode == Mode.RESULT && runFromConversation && !fromHistory && convMsgs.isNotEmpty()) {
+            // Erro (ou resposta vazia) num pedido de conversa: refaz o pedido da conversa com o texto como instrução extra.
+            suggestReply(text)
         } else {
             startRun(text.take(48), "spark", text)
         }
@@ -1048,6 +1155,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         get() = !fromHistory && !runFromConversation && (source.kind == SourceKind.SELECTION || source.kind == SourceKind.FIELD)
 
     private fun applyResult(replace: Boolean) {
+        if (!isOpen) return
         val text = resultText.trim()
         if (text.isEmpty()) return
         val h = host
@@ -1055,6 +1163,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (h == null || ic == null || (runSession != -1L && h.session() != runSession && !fromHistory)) {
             copy(text)
             toast("O campo de texto mudou. A resposta foi copiada.")
+            rememberReplyInDraft(text)
             h?.closePanel()
             return
         }
@@ -1081,8 +1190,12 @@ class TeclaAiPanelView @JvmOverloads constructor(
             ic.endBatchEdit()
         }
         // A resposta inserida entra no rascunho como mensagem minha, para a conversa seguir de onde parou.
-        if (runFromConversation && !fromHistory) addMsgs(listOf(Msg(true, text)), skipRepeat = false, rerender = false)
+        rememberReplyInDraft(text)
         h.closePanel()
+    }
+
+    private fun rememberReplyInDraft(text: String) {
+        if (runFromConversation && !fromHistory) addMsgs(listOf(Msg(true, text)), skipRepeat = false, rerender = false)
     }
 
     private fun insertSmart(ic: InputConnection, text: String) {
@@ -1128,7 +1241,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                             openConversation(convMe?.let { me -> ConversationParser.markMe(fromSource, me) } ?: fromSource)
                         }
                     }
-                    chips += Chip(if (convMsgs.isNotEmpty()) "Conversa (${convMsgs.size})" else "Conversa", "chat") { openConversation() }
+                    chips += Chip(if (convLoaded && convMsgs.isNotEmpty()) "Conversa (${convMsgs.size})" else "Conversa", "chat") { openConversation() }
                     if (clips.isNotEmpty()) {
                         chips += Chip("Copiados (${clips.size})", "clipboard", active = clipsOpen) {
                             clipsOpen = !clipsOpen
@@ -1155,6 +1268,41 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (mode != Mode.HISTORY && ready) addView(fieldRow())
     }
 
+    /**
+     * Sobe um nível dentro do painel (o botão voltar do cabeçalho e o voltar do sistema). false = já está no nível
+     * de cima (COMPOSE) e o painel não faz nada.
+     */
+    fun onBack(): Boolean {
+        if (!isOpen || mode == Mode.COMPOSE) return false
+        goBack()
+        return true
+    }
+
+    private fun goBack() {
+        stopJob()
+        running = false
+        var restore = ""
+        mode = when (mode) {
+            Mode.RESULT -> when {
+                runFromConversation && !fromHistory -> {
+                    restore = runExtra.orEmpty()
+                    Mode.CONVERSATION
+                }
+                fromHistory -> Mode.HISTORY
+                else -> Mode.COMPOSE
+            }
+            Mode.HISTORY -> when {
+                historyFrom == Mode.RESULT && !fromHistory && (resultText.isNotBlank() || error != null) -> Mode.RESULT
+                historyFromConv -> Mode.CONVERSATION
+                else -> Mode.COMPOSE
+            }
+            else -> Mode.COMPOSE
+        }
+        if (mode != Mode.RESULT) field.setValue(restore)
+        if (mode == Mode.CONVERSATION) pendingConvScroll = -1
+        render()
+    }
+
     private fun TeclaSettings.actionsOrPreview(): List<TeclaAction> =
         if (previewNotReady != null) br.com.palora.tecla.core.DefaultActions.list else actions
 
@@ -1167,13 +1315,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val leftIcon = if (mode == Mode.COMPOSE) R.drawable.tecla_ic_chevron_down else R.drawable.tecla_ic_back
         val leftDesc = if (mode == Mode.COMPOSE) "Fechar o painel de IA" else "Voltar"
         row.addView(iconButton(leftIcon, leftDesc, palette.icon) {
-            if (mode == Mode.COMPOSE) host?.closePanel() else {
-                stopJob()
-                running = false
-                mode = if (mode == Mode.RESULT && runFromConversation) Mode.CONVERSATION else Mode.COMPOSE
-                field.setValue("")
-                render()
-            }
+            if (mode == Mode.COMPOSE) host?.closePanel() else goBack()
         })
         row.addView(ImageView(context).apply {
             setImageResource(R.drawable.tecla_ic_spark)
@@ -1223,8 +1365,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
             }
         }
         row.addView(iconButton(R.drawable.tecla_ic_history, "Histórico", palette.icon) {
-            stopJob()
-            running = false
+            if (running) stopRun()
+            historyFrom = mode
+            historyFromConv = mode == Mode.CONVERSATION || (mode == Mode.RESULT && runFromConversation)
             mode = Mode.HISTORY
             render()
         })
@@ -1547,22 +1690,30 @@ class TeclaAiPanelView @JvmOverloads constructor(
             orientation = VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
         }
-        val counter = text("", 11.5f, palette.muted).apply {
-            visibility = GONE
-            gravity = Gravity.END
-            setPadding(0, 0, dp(14), dp(3))
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        // Sugestões e contador dividem a mesma linha de altura fixa: nenhum dos dois muda a altura do painel.
+        val top = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = if (mode == Mode.SESSIONS) GONE else VISIBLE
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(36))
         }
-        counterView = counter
         val suggest = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            visibility = if (field.isEmpty()) GONE else VISIBLE
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(36))
+            visibility = if (field.isEmpty()) INVISIBLE else VISIBLE
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
         }
+        val counter = text("", 11.5f, palette.muted).apply {
+            visibility = GONE
+            gravity = Gravity.END
+            setPadding(dp(10), 0, dp(14), 0)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        }
+        counterView = counter
         suggestRow = suggest
-        wrap.addView(suggest)
-        wrap.addView(counter)
+        top.addView(suggest)
+        top.addView(counter)
+        wrap.addView(top)
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.BOTTOM
@@ -1573,7 +1724,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         field.hint = when {
             mode == Mode.SESSIONS && renamingId != null -> "Novo nome (até ${TeclaSessions.MAX_NAME})"
             mode == Mode.SESSIONS -> "Nova sessão: digite o nome"
-            mode == Mode.CONVERSATION -> "Digite uma mensagem ou uma instrução para a resposta…"
+            mode == Mode.CONVERSATION -> "Digite uma mensagem (Enter adiciona)"
             mode == Mode.RESULT && error == null && resultText.isNotBlank() -> "Ajustar: “mais curto”, “sem emoji”…"
             source.kind == SourceKind.NONE && sessionCount() > 0 -> "Continue a conversa…"
             source.kind == SourceKind.NONE -> "Pergunte ou peça qualquer coisa…"
@@ -1590,7 +1741,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
         }
         inner.addView(field, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        if (mode != Mode.SESSIONS && !readClipboard()?.first.isNullOrBlank()) {
+        if (mode != Mode.SESSIONS && clipHasText) {
             inner.addView(FrameLayout(context).apply {
                 background = rippled(null, 15f)
                 contentDescription = "Colar o texto copiado"
@@ -1678,7 +1829,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     private data class Chip(val label: String, val icon: String?, val active: Boolean = false, val onClick: () -> Unit)
 
-    private fun chipsRow(chips: List<Chip>, label: String? = null): View {
+    private fun chipsRow(chips: List<Chip>, label: String? = null, highlight: Boolean = false): View {
         // A fileira vai de borda a borda da tela (margem negativa) e o recuo fica dentro da rolagem,
         // para o último chip sumir na borda do celular e não cortado no meio do painel.
         val scroll = HorizontalScrollView(context).apply {
@@ -1694,7 +1845,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         }
         val row = LinearLayout(context).apply { orientation = HORIZONTAL }
         if (label != null) {
-            row.addView(text(label, 13f, palette.muted, bold = true).apply {
+            row.addView(text(label, 13f, if (highlight) palette.accent else palette.muted, bold = true).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) }
             })
@@ -1704,7 +1855,12 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(if (c.icon != null) 11 else 14), 0, dp(14), 0)
-                background = rippled(round(if (c.active) palette.accentSoft else palette.surface, 18f), 18f)
+                background = rippled(
+                    round(if (c.active) palette.accentSoft else palette.surface, 18f).apply {
+                        if (highlight) setStroke(dp(2), palette.accent)
+                    },
+                    18f,
+                )
                 layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { if (i > 0) marginStart = dp(6) }
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1866,6 +2022,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_FIELD_CHARS = 8000
+        private const val MAX_SHOWN_MSGS = 60
+        private const val NO_SPACE_BEFORE = ".,;:!?)…\"”"
+        private const val MAX_SOURCE_PARSE_CHARS = 20_000
         private const val MAX_PROMPT_CHARS = 6000
         private const val MAX_RECENT_CLIPS = 15
         private const val MAX_SUGGEST_WORD = 40

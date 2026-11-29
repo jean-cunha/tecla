@@ -245,6 +245,7 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
         val newKeyboard = keyboardLayoutSet.getKeyboard(targetId)
         keyboardView.setKeyboard(newKeyboard)
         mCurrentInputView?.setKeyboardTopPadding(newKeyboard.mTopPadding)
+        teclaKeyboard = newKeyboard
         keyboardView.setKeyPreviewPopupEnabled(currentSettingsValues.mKeyPreviewPopupOn)
         val richImm = mRichImm ?: RichInputMethodManager.getInstance()
         keyboardView.updateShortcutKey(richImm.isShortcutImeReady)
@@ -385,6 +386,13 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
         }
     }
 
+    /** Voltar do sistema com o painel de IA aberto: sobe um nível no painel. false = já está no nível de cima (COMPOSE). */
+    fun onTeclaPanelBack(): Boolean = isTeclaPanelShowing && mTeclaPanel?.onBack() == true
+
+    /** Teclado atual para as sugestões do painel, guardado na thread principal (a busca roda em segundo plano). */
+    @Volatile
+    private var teclaKeyboard: Keyboard? = null
+
     fun toggleTeclaPanel() {
         if (isTeclaPanelShowing) {
             hideGifPicker()
@@ -404,6 +412,7 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
         if (isGifPickerShowing) hideGifPicker()
         latinIme.inputLogic.commitTyped(Settings.getValues(), LastComposedWord.NOT_A_SEPARATOR)
         setKeyboard(KeyboardId.ELEMENT_ALPHABET, KeyboardSwitchState.OTHER)
+        teclaKeyboard = keyboard
         mStripContainer?.visibility = View.GONE
         panel.host = object : br.com.palora.tecla.panel.TeclaAiPanelView.Host {
             override fun inputConnection() = latinIme.currentInputConnection
@@ -450,8 +459,9 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
     private fun teclaSuggestionsFor(latinIme: LatinIME, word: String): List<String> {
         try {
             val facilitator = latinIme.getDictionaryFacilitator()
-            if (!facilitator.isActive() || !facilitator.hasAtLeastOneInitializedMainDictionary()) return emptyList()
-            val kb = keyboard ?: return emptyList()
+            if (!facilitator.isActive() || facilitator.isMainDictionaryLoadPending() ||
+                !facilitator.hasAtLeastOneInitializedMainDictionary()) return emptyList()
+            val kb = teclaKeyboard ?: return emptyList()
             val locale = facilitator.mainLocale
             val codePoints = helium314.keyboard.latin.common.StringUtils.toCodePointArray(word)
             if (codePoints.isEmpty()) return emptyList()

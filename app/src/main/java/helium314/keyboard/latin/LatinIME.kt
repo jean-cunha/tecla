@@ -2105,7 +2105,8 @@ class LatinIME : InputMethodService(),
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && keyboardSwitcher.isHostFieldShowing) {
-            keyboardSwitcher.hideGifPicker()
+            // Painel de IA: voltar sobe um nível dentro dele; só no nível de cima (e na busca de GIFs) fecha tudo.
+            if (!keyboardSwitcher.onTeclaPanelBack()) keyboardSwitcher.hideGifPicker()
             return true
         }
         if (keyboardActionListener.onKeyDown(keyCode, keyEvent)) return true
