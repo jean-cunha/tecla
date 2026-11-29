@@ -140,6 +140,22 @@ object KeyboardPrefs {
 
     fun setToggle(ctx: Context, t: Toggle, value: Boolean) = ctx.prefs().edit { putBoolean(t.pref, value) }
 
+    // ------------------------------------------------------------------ histórico da área de transferência
+
+    /** Limites oferecidos na tela do Tecla (o controle deslizante das configurações aceita de 20 a 1000). */
+    val clipboardLimits = listOf(50, 100, 200, 500, 1000)
+
+    fun clipboardMaxItems(ctx: Context): Int =
+        ctx.prefs().getInt(Settings.PREF_CLIPBOARD_HISTORY_MAX_ITEMS, Defaults.PREF_CLIPBOARD_HISTORY_MAX_ITEMS)
+
+    /** Grava o limite; o corte dos itens que passam dele acontece na próxima cópia ou ao abrir o histórico. */
+    fun setClipboardMaxItems(ctx: Context, value: Int) = ctx.prefs().edit {
+        putInt(
+            Settings.PREF_CLIPBOARD_HISTORY_MAX_ITEMS,
+            value.coerceIn(Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MIN, Defaults.CLIPBOARD_HISTORY_MAX_ITEMS_MAX),
+        )
+    }
+
     // ------------------------------------------------------------------ digitar deslizando
 
     /** A biblioteca de gestos já está instalada e carregada? */

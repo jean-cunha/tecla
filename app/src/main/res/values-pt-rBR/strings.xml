@@ -91,6 +91,12 @@
     <string name="bigram_prediction_summary">Usar a palavra anterior para criar sugestões</string>
     <string name="prefs_long_press_keyboard_to_change_lang">Alterar método de entrada com a tecla de espaço</string>
     <string name="clipboard_history_retention_time">Tempo de retenção do histórico</string>
+    <string name="clipboard_history_max_items">Máximo de itens no histórico</string>
+    <string name="clipboard_history_max_items_value">%s itens</string>
+    <string name="clipboard_count_items">%1$d de %2$d itens</string>
+    <string name="clipboard_count_pinned_one">%d fixado</string>
+    <string name="clipboard_count_pinned_other">%d fixados</string>
+    <string name="clipboard_count_retention">apaga após %d min</string>
     <string name="number_row">Linha de números</string>
     <string name="subtype_no_language">Nenhum idioma</string>
     <string name="setup_welcome_title">Bem-vindo ao %s</string>

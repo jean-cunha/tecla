@@ -249,7 +249,10 @@ object Defaults {
     const val PREF_OPENAI_OMIT_TEMPERATURE = false
     const val PREF_CLOUD_AI_MAX_TOKENS = 4096
     const val PREF_ENABLE_CLIPBOARD_HISTORY = true
-    const val PREF_CLIPBOARD_HISTORY_RETENTION_TIME = 15 // minutes
+    const val PREF_CLIPBOARD_HISTORY_RETENTION_TIME = 121 // minutes, 121 = no limit
+    const val PREF_CLIPBOARD_HISTORY_MAX_ITEMS = 200 // unpinned items
+    const val CLIPBOARD_HISTORY_MAX_ITEMS_MIN = 20
+    const val CLIPBOARD_HISTORY_MAX_ITEMS_MAX = 1000
     const val PREF_CLIPBOARD_HISTORY_PINNED_FIRST = true
     const val PREF_CLIPBOARD_FOLD_PINNED = false
     const val PREF_CLEAR_CLIPBOARD_ICON = "bin"

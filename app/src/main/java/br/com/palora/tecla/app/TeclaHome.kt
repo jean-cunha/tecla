@@ -114,6 +114,7 @@ data class HomeState(
     val glide: GlideState = GlideState.NotInstalled,
     val glideEnabled: Boolean = true,
     val voiceEnabled: Boolean = false,
+    val clipboardMax: Int = helium314.keyboard.latin.settings.Defaults.PREF_CLIPBOARD_HISTORY_MAX_ITEMS,
 ) {
     val provider get() = Providers.byId(providerId)
     val aiReady get() = baseUrl.isNotBlank() && model.isNotBlank() && (apiKey.isNotBlank() || !provider.needsKey)
@@ -149,6 +150,7 @@ class HomeActions(
     val installGlide: () -> Unit = {},
     val setGlideEnabled: (Boolean) -> Unit = {},
     val setVoice: (Boolean) -> Unit = {},
+    val setClipboardMax: (Int) -> Unit = {},
 )
 
 @Composable
@@ -223,6 +225,9 @@ fun TeclaHome(
                             ToggleRow(t.label, t.description, state.toggles[t.pref] ?: t.default) { actions.setToggle(t.pref, it) }
                         }
                     }
+
+                    SectionTitle("Histórico da área de transferência")
+                    ClipboardCard(state, actions)
 
                     SectionTitle("Mais opções")
                     Card(padding = 12.dp) {
@@ -1007,6 +1012,35 @@ private fun TryCard() {
             Text("Toque no campo e use o ✦ na barra do teclado.", style = TeclaType.small, color = c.muted, modifier = Modifier.padding(start = 8.dp))
         }
         TeclaField(value = text, onChange = { text = it }, singleLine = false, minLines = 3, placeholder = "Escreva algo aqui para testar…")
+    }
+}
+
+@Composable
+private fun ClipboardCard(state: HomeState, actions: HomeActions) {
+    val c = LocalTecla.current
+    Card(padding = 12.dp) {
+        Text(
+            "O histórico guarda no máximo ${state.clipboardMax} itens copiados (os fixados não contam). " +
+                "Quando passa disso, os mais antigos saem sozinhos.",
+            style = TeclaType.small, color = c.muted, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 10.dp),
+        )
+        Row(
+            Modifier.padding(horizontal = 6.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KeyboardPrefs.clipboardLimits.forEach { n ->
+                val on = state.clipboardMax == n
+                Text(
+                    "$n", style = TeclaType.label, color = if (on) c.onAccent else c.text,
+                    modifier = Modifier.clip(CircleShape).background(if (on) c.accent else c.surfaceHigh)
+                        .clickable { actions.setClipboardMax(n) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
+        }
+        Text(
+            "Limite atual: ${state.clipboardMax} itens",
+            style = TeclaType.label, color = c.text, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp),
+        )
     }
 }
 

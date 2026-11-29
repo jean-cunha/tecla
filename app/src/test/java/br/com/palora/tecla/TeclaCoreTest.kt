@@ -11,6 +11,8 @@ import br.com.palora.tecla.core.Providers
 import br.com.palora.tecla.core.Source
 import br.com.palora.tecla.core.SourceKind
 import br.com.palora.tecla.core.Turn
+import helium314.keyboard.latin.database.ClipRef
+import helium314.keyboard.latin.database.idsToTrim
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,5 +118,33 @@ class TeclaCoreTest {
         assertEquals("ontem", TeclaSessions.whenLabel(at(2026, 11, 23), now))
         assertEquals("03/02", TeclaSessions.whenLabel(at(2026, 2, 3), now))
         assertEquals("24/11/25", TeclaSessions.whenLabel(at(2025, 11, 24), now))
+    }
+
+    @Test
+    fun limiteDoHistoricoApagaOsMaisAntigosNaoFixados() {
+        val clips = listOf(
+            ClipRef(1, 100, false),
+            ClipRef(2, 500, false),
+            ClipRef(3, 300, false),
+            ClipRef(4, 50, true), // fixado e antigo: nunca sai
+            ClipRef(5, 400, false),
+        )
+        assertEquals(listOf(3L, 1L), idsToTrim(clips, 2))
+        assertEquals(listOf(1L), idsToTrim(clips, 3))
+    }
+
+    @Test
+    fun limiteDoHistoricoNaoApagaQuandoCabe() {
+        val clips = listOf(ClipRef(1, 10, false), ClipRef(2, 20, false), ClipRef(3, 5, true))
+        assertTrue(idsToTrim(clips, 2).isEmpty())
+        assertTrue(idsToTrim(clips, 200).isEmpty())
+        assertTrue(idsToTrim(emptyList(), 20).isEmpty())
+    }
+
+    @Test
+    fun limiteDoHistoricoIgnoraFixadosNaConta() {
+        val clips = (1L..10L).map { ClipRef(it, it, true) } + ClipRef(11, 1, false)
+        assertTrue(idsToTrim(clips, 1).isEmpty())
+        assertEquals(listOf(11L), idsToTrim(clips, 0))
     }
 }

@@ -164,6 +164,14 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val iconColor = colors.get(ColorType.KEY_ICON)
         emptyViewIcon.setColorFilter(iconColor)
         emptyViewText.setTextColor(iconColor)
+        countTextView = findViewById(R.id.clipboard_count_text)
+        countTextView?.setTextColor(iconColor)
+        clipboardAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+            // adiado: o item pode ser apagado do banco logo depois da notificação do adapter
+            override fun onChanged() { confirmationHandler.post { updateCountView() } }
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) { confirmationHandler.post { updateCountView() } }
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) { confirmationHandler.post { updateCountView() } }
+        })
 
         // removed placeholderView logic as it was unused/confusing
 
@@ -440,7 +448,30 @@ class ClipboardHistoryView @JvmOverloads constructor(
         updateClipboardGestureSuppression()
     }
 
+    private var countTextView: TextView? = null
+
+    /** Contador discreto: "37 de 200 itens · 3 fixados · apaga após 15 min". Fixados não contam no limite. */
+    private fun updateCountView() {
+        val tv = countTextView ?: return
+        if (!this::clipboardHistoryManager.isInitialized) return
+        val clips = clipboardHistoryManager.getClips()
+        val pinned = clips.count { it.isPinned }
+        val unpinned = clips.size - pinned
+        val values = Settings.getValues()
+        val parts = mutableListOf<String>()
+        parts.add(context.getString(R.string.clipboard_count_items, unpinned, values.mClipboardHistoryMaxItems))
+        if (pinned > 0) {
+            parts.add(context.getString(
+                if (pinned == 1) R.string.clipboard_count_pinned_one else R.string.clipboard_count_pinned_other, pinned))
+        }
+        if (values.mClipboardHistoryRetentionTime <= 120L) {
+            parts.add(context.getString(R.string.clipboard_count_retention, values.mClipboardHistoryRetentionTime.toInt()))
+        }
+        tv.text = parts.joinToString(" · ")
+    }
+
     private fun updateEmptyView(isSearch: Boolean) {
+        updateCountView()
         val isEmpty = clipboardAdapter.itemCount == 0
         emptyViewContainer.visibility = if (isEmpty) View.VISIBLE else View.GONE
         if (isEmpty) {
