@@ -173,14 +173,38 @@ class CaretField(context: Context) : TextView(context) {
             removeCallbacks(blink)
             postDelayed(blink, BLINK_MS)
         }
+        // Rola já aqui (e de novo no onPreDraw); o post fica só de reserva.
+        scrollToCaret()
         post { scrollToCaret() }
         invalidate()
+    }
+
+    /** Troca o trecho [start, end) por [replacement] e deixa o cursor depois dele. */
+    fun replaceRange(start: Int, end: Int, replacement: String) {
+        val a = start.coerceIn(0, buffer.length)
+        val b = end.coerceIn(a, buffer.length)
+        buffer.replace(a, b, replacement)
+        caret = a + replacement.length
+        clearSelection()
+        render()
+    }
+
+    /**
+     * O TextView sem MovementMethod chama bringTextIntoView() no pré-desenho, que joga a rolagem para o
+     * topo. Corrigimos no mesmo quadro, antes de desenhar, para o texto não pular a cada tecla.
+     */
+    override fun onPreDraw(): Boolean {
+        val r = super.onPreDraw()
+        scrollToCaret()
+        return r
     }
 
     private fun scrollToCaret() {
         val l = layout ?: return
         val line = l.getLineForOffset(caret.coerceIn(0, text.length))
         val visible = height - totalPaddingTop - totalPaddingBottom
+        if (visible <= 0) return
+        val maxScroll = (l.height - visible).coerceAtLeast(0)
         val lineBottom = l.getLineBottom(line)
         val lineTop = l.getLineTop(line)
         val target = when {
@@ -188,7 +212,8 @@ class CaretField(context: Context) : TextView(context) {
             lineTop < scrollY -> lineTop
             else -> scrollY
         }
-        if (target != scrollY) scrollTo(0, target.coerceAtLeast(0))
+        val clamped = target.coerceIn(0, maxScroll)
+        if (clamped != scrollY) scrollTo(0, clamped)
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -144,6 +144,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private var resultScroll: ScrollView? = null
     private var sendButton: FrameLayout? = null
     private var sendIcon: ImageView? = null
+    private var sendStateKey = Int.MIN_VALUE
+    private var counterView: TextView? = null
 
     private val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
@@ -158,7 +160,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
             isVerticalScrollBarEnabled = false
             includeFontPadding = false
             setLineSpacing(dp(2).toFloat(), 1f)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            // Topo: com texto maior que a caixa, centralizar atrapalha a rolagem. O campo vazio fica centrado pelo
+            // LayoutParams do FrameLayout em fieldRow().
+            gravity = Gravity.TOP or Gravity.START
             // Recuo para o cursor caber antes da dica quando o campo está vazio.
             setPadding(dp(6), 0, 0, 0)
         }
@@ -313,6 +317,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 deleteDragStart = -1
                 field.deleteBack()
                 updateSendButton()
+                updateCounter()
                 return true
             }
             code == Constants.CODE_ENTER || code == '\n'.code -> {
@@ -322,8 +327,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             code == KeyCode.ARROW_LEFT -> return field.moveCaret(-1)
             code == KeyCode.ARROW_RIGHT -> return field.moveCaret(1)
             code >= 32 -> {
-                if (field.value.length < maxFieldChars()) field.insert(String(Character.toChars(code)))
-                updateSendButton()
+                insertIntoField(String(Character.toChars(code)))
                 return true
             }
             else -> return false
@@ -333,10 +337,27 @@ class TeclaAiPanelView @JvmOverloads constructor(
     fun onHostText(text: String): Boolean {
         if (!isOpen) return false
         if (mode == Mode.HISTORY) return true
-        val room = maxFieldChars() - field.value.length
-        if (room > 0) field.insert(text.take(room))
-        updateSendButton()
+        insertIntoField(text)
         return true
+    }
+
+    /** Põe o texto no cursor do campo respeitando o limite. No limite, vibra de leve em vez de ignorar em silêncio. */
+    private fun insertIntoField(raw: String) {
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n')
+        if (text.isEmpty()) return
+        val room = maxFieldChars() - field.value.length
+        if (room <= 0) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            updateCounter()
+            return
+        }
+        var piece = text.take(room)
+        // Não corta um par substituto (emoji) no meio.
+        if (piece.isNotEmpty() && piece.length < text.length && Character.isHighSurrogate(piece.last())) piece = piece.dropLast(1)
+        if (piece.isNotEmpty()) field.insert(piece)
+        if (piece.length < text.length) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        updateSendButton()
+        updateCounter()
     }
 
     fun onMoveCursor(steps: Int): Boolean = isOpen && field.moveCaret(steps)
@@ -360,6 +381,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         deleteDragStart = -1
         deleteDragPos = -1
         updateSendButton()
+        updateCounter()
     }
 
     private fun maxFieldChars() = if (mode == Mode.SESSIONS) TeclaSessions.MAX_NAME else MAX_PROMPT_CHARS
@@ -1047,11 +1069,24 @@ class TeclaAiPanelView @JvmOverloads constructor(
     }
 
     private fun fieldRow(): View {
+        val wrap = LinearLayout(context).apply {
+            orientation = VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val counter = text("", 11.5f, palette.muted).apply {
+            visibility = GONE
+            gravity = Gravity.END
+            setPadding(0, 0, dp(14), dp(3))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        counterView = counter
+        wrap.addView(counter)
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.BOTTOM
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
+        wrap.addView(row)
         (field.parent as? ViewGroup)?.removeView(field)
         field.hint = when {
             mode == Mode.SESSIONS && renamingId != null -> "Novo nome (até ${TeclaSessions.MAX_NAME})"
@@ -1083,24 +1118,29 @@ class TeclaAiPanelView @JvmOverloads constructor(
         send.addView(sendImg)
         sendButton = send
         sendIcon = sendImg
+        sendStateKey = Int.MIN_VALUE
         row.addView(send)
         updateSendButton()
-        return row
+        updateCounter()
+        return wrap
     }
 
+    /** Só mexe nos drawables quando o estado do botão muda (antes alocava tudo a cada tecla). */
     private fun updateSendButton() {
         val send = sendButton ?: return
         val img = sendIcon ?: return
         val active = running || field.value.isNotBlank() || mode == Mode.SESSIONS
+        val iconRes = when {
+            running -> R.drawable.tecla_ic_stop
+            mode == Mode.SESSIONS && renamingId != null -> R.drawable.tecla_ic_check
+            mode == Mode.SESSIONS -> R.drawable.tecla_ic_add
+            else -> R.drawable.tecla_ic_send
+        }
+        val key = iconRes * 2 + (if (active) 1 else 0)
+        if (key == sendStateKey) return
+        sendStateKey = key
         send.background = rippled(round(if (active) palette.accent else palette.surface, 23f), 23f)
-        img.setImageResource(
-            when {
-                running -> R.drawable.tecla_ic_stop
-                mode == Mode.SESSIONS && renamingId != null -> R.drawable.tecla_ic_check
-                mode == Mode.SESSIONS -> R.drawable.tecla_ic_add
-                else -> R.drawable.tecla_ic_send
-            }
-        )
+        img.setImageResource(iconRes)
         img.imageTintList = ColorStateList.valueOf(if (active) palette.onAccent else palette.muted)
         send.contentDescription = when {
             running -> "Parar"
@@ -1109,6 +1149,25 @@ class TeclaAiPanelView @JvmOverloads constructor(
             else -> "Enviar"
         }
         send.isEnabled = active
+    }
+
+    /** Contador "5.200/6.000" perto do campo, só quando passa de 80% do limite. */
+    private fun updateCounter() {
+        val view = counterView ?: return
+        val max = maxFieldChars()
+        val n = field.value.length
+        if (mode == Mode.SESSIONS || n < max * 8 / 10) {
+            if (view.visibility != GONE) view.visibility = GONE
+            return
+        }
+        view.text = "${thousands(n)}/${thousands(max)}"
+        view.setTextColor(if (n >= max) palette.error else palette.muted)
+        if (view.visibility != VISIBLE) view.visibility = VISIBLE
+    }
+
+    private fun thousands(n: Int): String {
+        val s = n.toString()
+        return if (s.length > 3) s.dropLast(3) + "." + s.takeLast(3) else s
     }
 
     private data class Chip(val label: String, val icon: String?, val onClick: () -> Unit)
@@ -1295,7 +1354,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_FIELD_CHARS = 8000
-        private const val MAX_PROMPT_CHARS = 1500
+        private const val MAX_PROMPT_CHARS = 6000
         private const val RECENT_CLIP_MS = 10 * 60 * 1000L
 
         private val REFINE = listOf(
