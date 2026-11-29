@@ -24,6 +24,7 @@ import br.com.palora.tecla.app.TestState
 import br.com.palora.tecla.core.DefaultActions
 import br.com.palora.tecla.core.Exchange
 import br.com.palora.tecla.core.HistoryEntry
+import br.com.palora.tecla.core.Msg
 import br.com.palora.tecla.core.Session
 import br.com.palora.tecla.core.Source
 import br.com.palora.tecla.core.SourceKind
@@ -132,6 +133,20 @@ class TeclaScreenshotTest {
                 Session("b", "Grupo da obra", now, now - 86_400_000, List(12) { Exchange(0, "", "", "") }),
                 Session("c", "Inglês", now, now - 3 * 86_400_000, emptyList()),
             ),
+        )
+    }
+
+    @Test
+    fun painel_conversa() = panel("painel-conversa") {
+        it.showPreview(
+            PanelPalette.DARK, Source.NONE,
+            conversation = listOf(
+                Msg(false, "Oi! Vi que você mexe com site. Consegue fazer um pra minha loja?", "Marina"),
+                Msg(false, "Preciso pra semana que vem, se der.", "Marina"),
+                Msg(true, "Oi Marina! Consigo sim. Qual é o tipo de loja?", "Jean"),
+                Msg(false, "Roupa feminina. Quero vender pelo Instagram também.", "Marina"),
+            ),
+            conversationMe = "Jean",
         )
     }
 

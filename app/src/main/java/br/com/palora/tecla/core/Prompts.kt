@@ -54,12 +54,48 @@ object Prompts {
         return "Pedido: ${instruction.trim()}\n\nO $where está entre <<< e >>>:\n<<<\n$text\n>>>"
     }
 
+    /** Limite do texto da conversa enviado (as mensagens mais antigas ficam de fora). */
+    const val MAX_CONVERSATION_CHARS = 12_000
+
+    /**
+     * Pedido do modo conversa: as mensagens da mais antiga para a mais recente. Acima de
+     * [MAX_CONVERSATION_CHARS] corta do começo e mantém as mais recentes.
+     */
+    fun conversation(msgs: List<Msg>, extra: String?): String {
+        val lines = msgs.filter { it.text.isNotBlank() }.map { m ->
+            val who = if (m.fromMe) "Eu" else (m.author?.takeIf { it.isNotBlank() } ?: "Outra pessoa")
+            "$who: ${m.text.trim()}"
+        }
+        val kept = ArrayDeque<String>()
+        var total = 0
+        for (line in lines.asReversed()) {
+            if (total + line.length + 1 > MAX_CONVERSATION_CHARS) {
+                if (kept.isEmpty()) kept.addFirst(line.take(MAX_CONVERSATION_CHARS))
+                break
+            }
+            kept.addFirst(line)
+            total += line.length + 1
+        }
+        return buildString {
+            append("Conversa, da mais antiga para a mais recente:\n\n")
+            append(kept.joinToString("\n"))
+            append("\n\nPedido: escreva a minha próxima mensagem para responder a essa conversa, no mesmo tom e idioma que eu uso, como eu mesmo escreveria. Responda só com o texto da mensagem.")
+            if (!extra.isNullOrBlank()) append("\n\nInstrução extra: ").append(extra.trim())
+        }
+    }
+
+    /** Versão curta do pedido de conversa para a sessão: fica o final (as mensagens mais recentes). */
+    fun conversationForHistory(prompt: String): String =
+        if (prompt.length > TeclaSessions.MAX_SOURCE_IN_HISTORY) "[…] " + prompt.takeLast(TeclaSessions.MAX_SOURCE_IN_HISTORY) else prompt
+
+    /** [firstMessage]: se vier, é a primeira mensagem do usuário (modo conversa) no lugar de [firstUser]. */
     fun build(
         personal: String,
         instruction: String,
         source: Source,
         turns: List<Turn>,
         history: List<Exchange> = emptyList(),
+        firstMessage: String? = null,
     ): List<ChatMessage> {
         val sys = if (history.isEmpty()) system(personal) else system(personal) + SESSION_NOTE
         val list = mutableListOf(ChatMessage("system", sys))
@@ -67,7 +103,7 @@ object Prompts {
             list += ChatMessage("user", it.user)
             list += ChatMessage("assistant", it.answer)
         }
-        list += ChatMessage("user", firstUser(instruction, source))
+        list += ChatMessage("user", firstMessage ?: firstUser(instruction, source))
         turns.forEach {
             list += ChatMessage("assistant", it.answer)
             list += ChatMessage("user", "Ajuste a sua última resposta: ${it.followUp.trim()}\nResponda de novo só com o texto final.")
