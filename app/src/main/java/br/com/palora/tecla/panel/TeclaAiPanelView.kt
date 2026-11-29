@@ -82,6 +82,13 @@ class TeclaAiPanelView @JvmOverloads constructor(
         fun palette(): PanelPalette?
         fun closePanel()
         fun openApp()
+        /** Últimos textos copiados (histórico de área de transferência do teclado), do mais novo ao mais antigo. Só texto. */
+        fun recentClips(): List<String>
+        /**
+         * Sugestões do dicionário do teclado para [word]. Chamado fora da thread principal. [textBefore] é o texto
+         * antes da palavra (contexto). A primeira sugestão é a própria palavra, se for válida.
+         */
+        fun suggestionsFor(word: String, textBefore: String): List<String>
     }
 
     var host: Host? = null
@@ -132,6 +139,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private var renamingId: String? = null
     private var confirmDeleteId: String? = null
 
+    // Fileira "Copiados" aberta no COMPOSE
+    private var clipsOpen = false
+    private var previewClips: List<String>? = null
+
     // Arrastar da tecla apagar
     private var deleteDragStart = -1
     private var deleteDragPos = -1
@@ -173,6 +184,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     fun open() {
         isOpen = true
         mode = Mode.COMPOSE
+        clipsOpen = false
         stopJob()
         resetRun()
         field.setValue("")
@@ -324,6 +336,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 submitField()
                 return true
             }
+            code == KeyCode.CLIPBOARD_PASTE -> {
+                pasteIntoField()
+                return true
+            }
             code == KeyCode.ARROW_LEFT -> return field.moveCaret(-1)
             code == KeyCode.ARROW_RIGHT -> return field.moveCaret(1)
             code >= 32 -> {
@@ -339,6 +355,25 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (mode == Mode.HISTORY) return true
         insertIntoField(text)
         return true
+    }
+
+    /** Cola o que está na área de transferência no cursor do campo. */
+    private fun pasteIntoField() {
+        val clip = readClipboard()?.first.orEmpty()
+        if (clip.isEmpty()) {
+            toast("Não há texto copiado.")
+            return
+        }
+        insertIntoField(clip)
+    }
+
+    private fun recentClips(): List<String> =
+        previewClips ?: runCatching { host?.recentClips() }.getOrNull().orEmpty()
+            .filter { it.isNotBlank() }.take(MAX_RECENT_CLIPS)
+
+    private fun oneLine(text: String, max: Int = 30): String {
+        val t = text.trim().replace(Regex("\\s+"), " ")
+        return if (t.length > max) t.take(max).trimEnd() + "…" else t
     }
 
     /** Põe o texto no cursor do campo respeitando o limite. No limite, vibra de leve em vez de ignorar em silêncio. */
@@ -677,7 +712,21 @@ class TeclaAiPanelView @JvmOverloads constructor(
         when (mode) {
             Mode.COMPOSE -> {
                 addView(if (ready) sourceCard() else setupCard())
-                if (ready) addView(chipsRow(settings.actionsOrPreview().map { Chip(it.label, it.icon) { startRun(it.label, it.icon, it.instruction) } }))
+                if (ready) {
+                    val clips = recentClips()
+                    val chips = mutableListOf<Chip>()
+                    if (clips.isNotEmpty()) {
+                        chips += Chip("Copiados (${clips.size})", "clipboard", active = clipsOpen) {
+                            clipsOpen = !clipsOpen
+                            render()
+                        }
+                    }
+                    settings.actionsOrPreview().forEach { a -> chips += Chip(a.label, a.icon) { startRun(a.label, a.icon, a.instruction) } }
+                    addView(chipsRow(chips))
+                    if (clipsOpen && clips.isNotEmpty()) {
+                        addView(chipsRow(clips.map { c -> Chip(oneLine(c), null) { insertIntoField(c) } }))
+                    }
+                }
             }
             Mode.RESULT -> {
                 addView(resultCard())
@@ -1102,7 +1151,28 @@ class TeclaAiPanelView @JvmOverloads constructor(
             setPadding(dp(10), dp(11), dp(12), dp(11))
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
-        box.addView(field, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        val inner = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        inner.addView(field, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        if (mode != Mode.SESSIONS && !readClipboard()?.first.isNullOrBlank()) {
+            inner.addView(FrameLayout(context).apply {
+                background = rippled(null, 15f)
+                contentDescription = "Colar o texto copiado"
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    pasteIntoField()
+                }
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.tecla_ic_clipboard)
+                    imageTintList = ColorStateList.valueOf(palette.icon)
+                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                })
+                layoutParams = LayoutParams(dp(30), dp(30)).apply { marginStart = dp(6) }
+            })
+        }
+        box.addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
         row.addView(box)
 
         val send = FrameLayout(context).apply {
@@ -1170,7 +1240,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         return if (s.length > 3) s.dropLast(3) + "." + s.takeLast(3) else s
     }
 
-    private data class Chip(val label: String, val icon: String?, val onClick: () -> Unit)
+    private data class Chip(val label: String, val icon: String?, val active: Boolean = false, val onClick: () -> Unit)
 
     private fun chipsRow(chips: List<Chip>): View {
         // A fileira vai de borda a borda da tela (margem negativa) e o recuo fica dentro da rolagem,
@@ -1192,7 +1262,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(if (c.icon != null) 11 else 14), 0, dp(14), 0)
-                background = rippled(round(palette.surface, 18f), 18f)
+                background = rippled(round(if (c.active) palette.accentSoft else palette.surface, 18f), 18f)
                 layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { if (i > 0) marginStart = dp(6) }
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1200,7 +1270,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 }
             }
             if (c.icon != null) chip.addView(icon(actionIcon(c.icon), palette.icon, 17))
-            chip.addView(text(c.label, 13.5f, palette.text, bold = true).apply {
+            chip.addView(text(c.label, 13.5f, if (c.active) palette.onAccentSoft else palette.text, bold = true).apply {
                 if (c.icon != null) setPadding(dp(7), 0, 0, 0)
             })
             row.addView(chip)
@@ -1355,6 +1425,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     companion object {
         private const val MAX_FIELD_CHARS = 8000
         private const val MAX_PROMPT_CHARS = 6000
+        private const val MAX_RECENT_CLIPS = 15
         private const val RECENT_CLIP_MS = 10 * 60 * 1000L
 
         private val REFINE = listOf(
@@ -1375,6 +1446,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
             "list" -> R.drawable.tecla_ic_list
             "smile" -> R.drawable.tecla_ic_smile
             "bolt" -> R.drawable.tecla_ic_bolt
+            "clipboard" -> R.drawable.tecla_ic_clipboard
+            "chat" -> R.drawable.tecla_ic_chat
             "pencil" -> R.drawable.tecla_ic_pencil
             else -> R.drawable.tecla_ic_spark
         }

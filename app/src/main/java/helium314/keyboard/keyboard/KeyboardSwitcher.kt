@@ -422,6 +422,17 @@ class KeyboardSwitcher private constructor() : KeyboardState.SwitchActions {
                 latinIme.requestHideSelf(0)
                 latinIme.startActivity(intent)
             }
+            override fun recentClips(): List<String> = try {
+                latinIme.clipboardHistoryManager.getClips()
+                    .filter { it.imageUri == null && it.text.isNotBlank() && it.text != "[Screenshot]" }
+                    .sortedByDescending { it.timeStamp }
+                    .map { it.text }
+                    .distinct()
+                    .take(15)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            override fun suggestionsFor(word: String, textBefore: String): List<String> = emptyList()
         }
         panel.visibility = View.VISIBLE
         panel.open()
