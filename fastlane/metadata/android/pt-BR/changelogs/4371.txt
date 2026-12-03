@@ -1,0 +1,8 @@
+Tecla 1.1.1: acessibilidade
+
+• Leitor de tela (TalkBack): todos os botões do app e do painel de IA têm nome e papel (botão, aba, opção, interruptor), os títulos de seção podem ser pulados um a um e cada interruptor é lido junto com o que ele liga.
+• O painel avisa em voz quando abre, quando a resposta fica pronta (lendo o começo dela), quando dá erro, quando copia e quando chega ao limite de caracteres. O campo do pedido é lido como campo de texto.
+• Contraste: textos e botões passam do mínimo de 4,5:1 (WCAG AA) no tema claro e no escuro, inclusive com temas de teclado de terceiros.
+• Áreas de toque maiores nos botões pequenos (48 dp no app e 44 dp no painel), sem mudar o visual.
+• Fonte grande do Android não corta mais os textos do painel.
+• Com "Remover animações" ligado, o cursor do campo do painel para de piscar.

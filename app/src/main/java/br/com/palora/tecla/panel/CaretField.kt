@@ -4,14 +4,18 @@
  */
 package br.com.palora.tecla.panel
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 
@@ -35,7 +39,7 @@ class CaretField(context: Context) : TextView(context) {
             field = value
             removeCallbacks(blink)
             caretOn = true
-            if (value) postDelayed(blink, BLINK_MS)
+            if (value && animationsOn()) postDelayed(blink, BLINK_MS)
             invalidate()
         }
 
@@ -53,11 +57,19 @@ class CaretField(context: Context) : TextView(context) {
     private val blink = object : Runnable {
         override fun run() {
             if (!blinking || !isAttachedToWindow) return
+            // Com "Remover animações" ligado no Android, o cursor fica aceso e parado.
+            if (!animationsOn()) {
+                caretOn = true
+                invalidate()
+                return
+            }
             caretOn = !caretOn
             invalidate()
             postDelayed(this, BLINK_MS)
         }
     }
+
+    private fun animationsOn(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
 
     val value: String get() = buffer.toString()
 
@@ -169,7 +181,7 @@ class CaretField(context: Context) : TextView(context) {
             text = buffer.toString()
         }
         caretOn = true
-        if (blinking) {
+        if (blinking && animationsOn()) {
             removeCallbacks(blink)
             postDelayed(blink, BLINK_MS)
         }
@@ -235,6 +247,21 @@ class CaretField(context: Context) : TextView(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(blink)
         super.onDetachedFromWindow()
+    }
+
+    /**
+     * Para o leitor de tela, isto é o campo do pedido: "Diga o que fazer com o texto…, caixa de edição" quando vazio,
+     * ou o texto digitado. Ele não recebe foco de digitação (as teclas chegam pelo painel), então não se marca
+     * como editável, para o TalkBack não oferecer ações de edição que não funcionariam aqui.
+     */
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = EditText::class.java.name
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            info.hintText = hint
+            info.isShowingHintText = buffer.isEmpty()
+        }
+        info.setTextSelection(caret, caret)
     }
 
     companion object {

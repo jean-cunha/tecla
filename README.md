@@ -24,6 +24,15 @@ No painel:
 
 A IA fica desligada em campos de senha. A chave da API é cifrada com o Android Keystore.
 
+## Acessibilidade
+
+- **Leitor de tela (TalkBack)**: todo botão tem nome e papel; abas, opções e interruptores dizem se estão marcados; os títulos de seção são navegáveis. No painel, o TalkBack avisa quando ele abre (as teclas passam a ir para o pedido), quando a resposta fica pronta, quando dá erro e quando o campo chega ao limite.
+- **Contraste**: as cores do app e do painel passam de 4,5:1 (WCAG AA). Com tema de teclado de terceiros, o painel reforça sozinho as cores que ficariam apagadas.
+- **Toque**: botões pequenos têm área de toque de 48 dp no app e 44 dp no painel, mesmo quando o desenho é menor.
+- **Fonte grande e animações**: o painel cresce com a fonte do sistema em vez de cortar o texto, e o cursor para de piscar com "Remover animações" ligado.
+
+Os testes em `TeclaAcessibilidadeTest` conferem o contraste e se todo elemento tocável tem nome.
+
 ## Código
 
 | Onde | O quê |

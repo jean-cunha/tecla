@@ -11,9 +11,11 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Handler
@@ -24,21 +26,28 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import br.com.palora.tecla.core.ChatClient
 import br.com.palora.tecla.core.ChatEvent
 import br.com.palora.tecla.core.ConversationDraft
@@ -240,6 +249,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
         loadSources()
         render()
         field.blinking = true
+        // Com TalkBack, quem não vê precisa saber que as teclas agora vão para o pedido, e não para o app.
+        announce("Painel de IA aberto. O que você digitar vai para o pedido da IA.")
     }
 
     fun close() {
@@ -380,6 +391,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         source = sources[(i + 1) % sources.size]
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         render()
+        announce("Origem: ${source.kind.label}")
     }
 
     // ---------------------------------------------------------------- entrada vinda do teclado
@@ -540,6 +552,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             removeCallbacks(clearConfirmReset)
             postDelayed(clearConfirmReset, 3000)
             renderKeepScroll()
+            announce("Toque de novo em Apagar tudo, em até 3 segundos, para apagar a conversa.")
             return
         }
         removeCallbacks(clearConfirmReset)
@@ -718,28 +731,30 @@ class TeclaAiPanelView @JvmOverloads constructor(
             maxWidth = (resources.displayMetrics.widthPixels - dp(110)).coerceAtLeast(dp(120))
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = rippled(round(if (mine) palette.accentSoft else palette.surface, 16f), 16f)
-            contentDescription = (if (mine) "Eu" else author.ifBlank { "Outra pessoa" }) + ": " + m.text.take(200) + ". Toque para trocar de quem é"
+            contentDescription = (if (mine) "Eu" else author.ifBlank { "Outra pessoa" }) + ": " + m.text.take(200)
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 toggleMsg(index)
             }
+            a11y(clickLabel = "trocar de quem é a mensagem")
         }
         val remove = FrameLayout(context).apply {
-            background = rippled(null, 14f)
+            background = rippled(null, 18f)
             contentDescription = "Remover a mensagem"
             setOnClickListener { removeMsg(index) }
+            a11y()
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.tecla_ic_close)
                 imageTintList = ColorStateList.valueOf(palette.muted)
-                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
             })
         }
         if (mine) {
-            line.addView(remove, LayoutParams(dp(28), dp(28)))
+            line.addView(remove, LayoutParams(dp(36), dp(36)))
             line.addView(bubble, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         } else {
             line.addView(bubble, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-            line.addView(remove, LayoutParams(dp(28), dp(28)))
+            line.addView(remove, LayoutParams(dp(36), dp(36)))
         }
         wrap.addView(line)
         return wrap
@@ -811,10 +826,12 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(8), 0, dp(8), 0)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                minHeight = dp(32)
                 background = rippled(round(palette.surface, 16f), 16f)
                 contentDescription = "Trocar por $s"
-                layoutParams = LayoutParams(0, dp(32), 1f).apply { if (i > 0) marginStart = dp(6) }
+                a11y()
+                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(6) }
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     applySuggestion(s, snapshot, start, end)
@@ -872,6 +889,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val room = maxFieldChars() - field.value.length
         if (room <= 0) {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            announceLimit()
             updateCounter()
             return
         }
@@ -879,7 +897,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
         // Não corta um par substituto (emoji) no meio.
         if (piece.isNotEmpty() && piece.length < text.length && Character.isHighSurrogate(piece.last())) piece = piece.dropLast(1)
         if (piece.isNotEmpty()) field.insert(piece)
-        if (piece.length < text.length) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (piece.length < text.length) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            announceLimit()
+        }
         updateSendButton()
         updateCounter()
         scheduleSuggestions()
@@ -983,6 +1004,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         runSession = host?.session() ?: -1L
         field.setValue("")
         render()
+        announce("Gerando a resposta.")
 
         val cfg = settings.snapshot()
         runModel = cfg.model
@@ -1023,6 +1045,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
             thinking = false
             elapsedMs = SystemClock.elapsedRealtime() - startedAt
             render()
+            // A resposta chega aos poucos; o leitor de tela fala uma vez só, no fim, com o começo dela.
+            val err = error
+            if (err != null) announce("Não deu certo. " + err.userMessage)
+            else announce("Resposta pronta. " + resultText.take(ANNOUNCE_CHARS))
         }
     }
 
@@ -1044,6 +1070,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             stopped = true
         }
         render()
+        announce("Parado.")
     }
 
     private fun stopJob() {
@@ -1099,6 +1126,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
         if (confirmDeleteId != id) {
             confirmDeleteId = id
             render()
+            announce("Toque em Apagar de novo para confirmar.")
             return
         }
         if (previewSessions == null) sessions.delete(id)
@@ -1223,6 +1251,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
         resultScroll = null
         setBackgroundColor(palette.background)
         setPadding(dp(10), dp(4), dp(10), dp(8))
+        // Título de painel: o TalkBack anuncia quando muda (Tecla IA, Histórico, Sessões, Conversa).
+        ViewCompat.setAccessibilityPaneTitle(this, panelTitle())
         field.setTextColor(palette.text)
         field.setHintTextColor(palette.muted)
         field.caretColor = palette.accent
@@ -1310,7 +1340,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(44))
+            // Altura mínima, e não fixa: com a fonte do sistema grande o título não é cortado.
+            minimumHeight = dp(44)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         val leftIcon = if (mode == Mode.COMPOSE) R.drawable.tecla_ic_chevron_down else R.drawable.tecla_ic_back
         val leftDesc = if (mode == Mode.COMPOSE) "Fechar o painel de IA" else "Voltar"
@@ -1322,13 +1354,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
             imageTintList = ColorStateList.valueOf(PanelPalette.SPARK)
             layoutParams = LayoutParams(dp(18), dp(18)).apply { marginStart = dp(2); marginEnd = dp(8) }
         })
-        val title = when (mode) {
-            Mode.HISTORY -> "Histórico"
-            Mode.SESSIONS -> "Sessões"
-            Mode.CONVERSATION -> "Conversa"
-            else -> "Tecla IA"
-        }
-        row.addView(text(title, 15.5f, palette.text, bold = true))
+        row.addView(text(panelTitle(), 15.5f, palette.text, bold = true).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
         if (mode == Mode.SESSIONS) return row
         row.addView(View(context), LayoutParams(0, 1, 1f))
 
@@ -1336,7 +1364,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             if (convMsgs.isNotEmpty()) {
                 row.addView(
                     if (convClearConfirm) pill("Apagar tudo?", palette.error, palette.background) { clearConversation() }
-                    else pill("Limpar", palette.surface, palette.muted) { clearConversation() }
+                    else pill("Limpar", palette.surface, palette.muted) { clearConversation() }.apply { contentDescription = "Limpar a conversa" }
                 )
             }
             return row
@@ -1346,7 +1374,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 row.addView(pill("Limpar", palette.surface, palette.muted) {
                     historyStore.clear()
                     render()
-                })
+                    announce("Histórico apagado.")
+                }.apply { contentDescription = "Limpar o histórico" })
             }
             return row
         }
@@ -1354,7 +1383,8 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val count = if (ready) sessionCount() else -1
         if (ready && model.isNotBlank()) {
             row.addView(pill(model, palette.surface, palette.muted, maxWidthDp = if (count >= 0) 88 else 140) { host?.openApp() }.apply {
-                contentDescription = "Modelo: $model. Toque para abrir as configurações"
+                contentDescription = "Modelo: $model"
+                a11y(clickLabel = "abrir as configurações")
             })
         }
         if (ready) {
@@ -1379,11 +1409,18 @@ class TeclaAiPanelView @JvmOverloads constructor(
         val name = sessionName()
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(9), 0, dp(10), 0)
-        background = rippled(round(palette.accentSoft, 13f), 13f)
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(26)).apply { marginStart = dp(4); marginEnd = dp(2) }
-        contentDescription = "Sessão $name, $count trocas. Toque para trocar, renomear ou apagar"
+        setPadding(dp(9), dp(PILL_INSET + 4), dp(10), dp(PILL_INSET + 4))
+        // Desenho de 26 dp, área de toque de 44 dp (o fundo é recuado em cima e embaixo).
+        minimumHeight = dp(PILL_TOUCH)
+        background = InsetDrawable(rippled(round(palette.accentSoft, 13f), 13f), 0, dp(PILL_INSET), 0, dp(PILL_INSET))
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4); marginEnd = dp(2) }
+        contentDescription = when (count) {
+            0 -> "Sessão $name, nenhuma troca"
+            1 -> "Sessão $name, 1 troca"
+            else -> "Sessão $name, $count trocas"
+        }
         setOnClickListener { openSessions() }
+        a11y(clickLabel = "trocar, renomear ou apagar a sessão")
         addView(View(context).apply {
             background = round(palette.accent, 4f)
             layoutParams = LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
@@ -1429,16 +1466,18 @@ class TeclaAiPanelView @JvmOverloads constructor(
             background = rippled(round(if (selected) palette.accentSoft else palette.surface, 16f), 16f)
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
             setOnClickListener { selectSession(item?.id) }
+            // Lido como opção de rádio: "Viagem, 3 trocas, marcado".
+            a11y(className = RadioButton::class.java.name, checked = selected, clickLabel = "escolher")
         }
         // marcador de escolha
         row.addView(FrameLayout(context).apply {
             layoutParams = LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), if (selected) palette.accent else palette.muted)
+                setStroke(dp(2), if (selected) palette.onAccentSoft else palette.muted)
             }
             if (selected) addView(View(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(palette.accent) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(palette.onAccentSoft) }
                 layoutParams = FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER)
             })
         })
@@ -1454,7 +1493,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
             row.addView(iconButton(R.drawable.tecla_ic_pencil, "Renomear ${item.name}", fg) { beginRename(item) })
             if (confirmDeleteId == item.id) {
                 row.addView(pill("Apagar?", palette.error, palette.background) { deleteSession(item.id) }.apply {
-                    contentDescription = "Toque de novo para apagar ${item.name}"
+                    contentDescription = "Confirmar: apagar ${item.name}"
                 })
             } else {
                 row.addView(iconButton(R.drawable.tecla_ic_delete, "Apagar ${item.name}", fg) { deleteSession(item.id) })
@@ -1494,21 +1533,28 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private fun sourceCard(): View {
         val card = card()
         val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val canCycle = sources.size > 1
         val chip = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-            background = rippled(round(palette.accentSoft, 14f), 14f)
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(28))
-            isClickable = sources.size > 1
-            contentDescription = "Origem do texto: ${source.kind.label}. Toque para trocar"
-            setOnClickListener { cycleSource() }
+            setPadding(dp(10), dp(4), dp(6), dp(4))
+            minimumHeight = dp(36)
+            background = rippled(round(palette.accentSoft, 18f), 18f)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            contentDescription = "Origem do texto: ${source.kind.label}"
+            // Antes o setOnClickListener deixava o chip clicável mesmo com uma origem só (e o leitor dizia "toque para trocar").
+            if (canCycle) {
+                setOnClickListener { cycleSource() }
+                a11y(clickLabel = "trocar a origem do texto")
+            } else {
+                isClickable = false
+            }
         }
         chip.addView(icon(sourceIcon(source.kind), palette.onAccentSoft, 15))
         chip.addView(text(source.kind.label, 13f, palette.onAccentSoft, bold = true).apply {
             setPadding(dp(6), 0, dp(2), 0)
         })
-        if (sources.size > 1) chip.addView(icon(R.drawable.tecla_ic_chevron_down, palette.onAccentSoft, 16))
+        if (canCycle) chip.addView(icon(R.drawable.tecla_ic_chevron_down, palette.onAccentSoft, 16))
         row.addView(chip)
         row.addView(View(context), LayoutParams(0, 1, 1f))
         if (source.kind != SourceKind.NONE) {
@@ -1537,7 +1583,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private fun resultCard(): View {
         val card = card()
         val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(icon(actionIcon(runIcon), palette.accent, 16))
+        top.addView(icon(actionIcon(runIcon), palette.accentText, 16))
         top.addView(text(runLabel.ifBlank { "Pedido" }, 13f, palette.muted, bold = true).apply {
             setPadding(dp(6), 0, 0, 0)
             maxLines = 1
@@ -1564,9 +1610,9 @@ class TeclaAiPanelView @JvmOverloads constructor(
             })
             card.addView(errRow)
             val buttons = LinearLayout(context).apply { orientation = HORIZONTAL; setPadding(0, dp(12), 0, 0) }
-            buttons.addView(button("Tentar de novo", primary = true) { request() }, LayoutParams(0, dp(42), 1f))
+            buttons.addView(button("Tentar de novo", primary = true) { request() }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             if (err.kind != TeclaException.Kind.NETWORK && err.kind != TeclaException.Kind.LIMIT) {
-                buttons.addView(button("Configurar", primary = false) { host?.openApp() }, LayoutParams(0, dp(42), 1f).apply { marginStart = dp(8) })
+                buttons.addView(button("Configurar", primary = false) { host?.openApp() }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
             }
             card.addView(buttons)
             return card
@@ -1603,18 +1649,19 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 setPadding(0, dp(12), 0, 0)
             }
             if (canReplace) {
-                buttons.addView(button("Substituir", primary = true, iconRes = R.drawable.tecla_ic_replace) { applyResult(true) }, LayoutParams(0, dp(42), 1f))
-                buttons.addView(button("Inserir", primary = false, iconRes = R.drawable.tecla_ic_insert) { applyResult(false) }, LayoutParams(0, dp(42), 1f).apply { marginStart = dp(8) })
+                buttons.addView(button("Substituir", primary = true, iconRes = R.drawable.tecla_ic_replace) { applyResult(true) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                buttons.addView(button("Inserir", primary = false, iconRes = R.drawable.tecla_ic_insert) { applyResult(false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
             } else {
-                buttons.addView(button("Inserir", primary = true, iconRes = R.drawable.tecla_ic_insert) { applyResult(false) }, LayoutParams(0, dp(42), 1f))
+                buttons.addView(button("Inserir", primary = true, iconRes = R.drawable.tecla_ic_insert) { applyResult(false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             }
-            buttons.addView(roundIconButton(R.drawable.tecla_ic_copy, "Copiar") { v ->
+            buttons.addView(roundIconButton(R.drawable.tecla_ic_copy, "Copiar a resposta") { v ->
                 copy(resultText)
                 (v as? FrameLayout)?.let { flashCheck(it) }
-            }, LayoutParams(dp(42), dp(42)).apply { marginStart = dp(8) })
+                announce("Resposta copiada.")
+            }, LayoutParams(dp(BUTTON_MIN), dp(BUTTON_MIN)).apply { marginStart = dp(8) })
             if (!fromHistory) {
                 buttons.addView(roundIconButton(R.drawable.tecla_ic_refresh, "Gerar de novo") { request() },
-                    LayoutParams(dp(42), dp(42)).apply { marginStart = dp(8) })
+                    LayoutParams(dp(BUTTON_MIN), dp(BUTTON_MIN)).apply { marginStart = dp(8) })
             }
             card.addView(buttons)
         }
@@ -1646,6 +1693,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 background = rippled(round(palette.surface, 16f), 16f)
                 layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
                 setOnClickListener { openHistory(e) }
+                a11y(clickLabel = "abrir a resposta")
             }
             val whenText = TeclaSessions.whenLabel(e.time)
             item.addView(text("${e.action}  ·  $whenText", 12.5f, palette.muted, bold = true).apply {
@@ -1695,13 +1743,14 @@ class TeclaAiPanelView @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = if (mode == Mode.SESSIONS) GONE else VISIBLE
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(36))
+            minimumHeight = dp(36)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         val suggest = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = if (field.isEmpty()) INVISIBLE else VISIBLE
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
         val counter = text("", 11.5f, palette.muted).apply {
             visibility = GONE
@@ -1741,23 +1790,28 @@ class TeclaAiPanelView @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
         }
         inner.addView(field, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        if (mode != Mode.SESSIONS && clipHasText) {
-            inner.addView(FrameLayout(context).apply {
+        val paste: View? = if (mode != Mode.SESSIONS && clipHasText) {
+            FrameLayout(context).apply {
                 background = rippled(null, 15f)
                 contentDescription = "Colar o texto copiado"
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     pasteIntoField()
                 }
+                a11y()
                 addView(ImageView(context).apply {
                     setImageResource(R.drawable.tecla_ic_clipboard)
                     imageTintList = ColorStateList.valueOf(palette.icon)
                     layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
                 })
                 layoutParams = LayoutParams(dp(30), dp(30)).apply { marginStart = dp(6) }
-            })
+            }.also { inner.addView(it) }
+        } else {
+            null
         }
         box.addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        // O botão de colar tem 30 dp de desenho (para caber no campo); a área de toque vai até 44 dp por dentro da caixa.
+        paste?.let { p -> expandTouch(box, p, BUTTON_MIN) }
         row.addView(box)
 
         val send = FrameLayout(context).apply {
@@ -1766,6 +1820,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 if (running) stopRun() else submitField()
             }
+            a11y()
         }
         val sendImg = ImageView(context).apply {
             layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
@@ -1810,6 +1865,7 @@ class TeclaAiPanelView @JvmOverloads constructor(
 
     /** Contador "5.200/6.000" perto do campo, só quando passa de 80% do limite. */
     private fun updateCounter() {
+        if (field.value.length < maxFieldChars()) limitAnnounced = false
         val view = counterView ?: return
         val max = maxFieldChars()
         val n = field.value.length
@@ -1845,27 +1901,32 @@ class TeclaAiPanelView @JvmOverloads constructor(
         }
         val row = LinearLayout(context).apply { orientation = HORIZONTAL }
         if (label != null) {
-            row.addView(text(label, 13f, if (highlight) palette.accent else palette.muted, bold = true).apply {
+            row.addView(text(label, 13f, if (highlight) palette.accentText else palette.muted, bold = true).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) }
+                minHeight = dp(36)
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply { marginEnd = dp(8) }
             })
         }
         chips.forEachIndexed { i, c ->
             val chip = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(if (c.icon != null) 11 else 14), 0, dp(14), 0)
+                setPadding(dp(if (c.icon != null) 11 else 14), dp(6), dp(14), dp(6))
+                minimumHeight = dp(36)
                 background = rippled(
                     round(if (c.active) palette.accentSoft else palette.surface, 18f).apply {
-                        if (highlight) setStroke(dp(2), palette.accent)
+                        if (highlight) setStroke(dp(2), palette.accentText)
                     },
                     18f,
                 )
-                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { if (i > 0) marginStart = dp(6) }
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { if (i > 0) marginStart = dp(6) }
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     c.onClick()
                 }
+                // "Selecionado" no leitor de tela quando o chip está ligado (Eu sou, Copiados, quem fala).
+                isSelected = c.active
+                a11y()
             }
             if (c.icon != null) chip.addView(icon(actionIcon(c.icon), palette.icon, 17))
             chip.addView(text(c.label, 13.5f, if (c.active) palette.onAccentSoft else palette.text, bold = true).apply {
@@ -1933,10 +1994,11 @@ class TeclaAiPanelView @JvmOverloads constructor(
     }
 
     private fun iconButton(@DrawableRes res: Int, desc: String, @ColorInt tint: Int, onClick: () -> Unit) = FrameLayout(context).apply {
-        layoutParams = LayoutParams(dp(40), dp(40))
-        background = rippled(null, 20f)
+        layoutParams = LayoutParams(dp(BUTTON_MIN), dp(BUTTON_MIN))
+        background = rippled(null, BUTTON_MIN / 2f)
         contentDescription = desc
         setOnClickListener { onClick() }
+        a11y()
         addView(ImageView(context).apply {
             setImageResource(res)
             imageTintList = ColorStateList.valueOf(tint)
@@ -1945,9 +2007,10 @@ class TeclaAiPanelView @JvmOverloads constructor(
     }
 
     private fun roundIconButton(@DrawableRes res: Int, desc: String, onClick: (View) -> Unit) = FrameLayout(context).apply {
-        background = rippled(round(palette.surfaceHigh, 21f), 21f)
+        background = rippled(round(palette.surfaceHigh, BUTTON_MIN / 2f), BUTTON_MIN / 2f)
         contentDescription = desc
         setOnClickListener { onClick(it) }
+        a11y()
         addView(ImageView(context).apply {
             setImageResource(res)
             imageTintList = ColorStateList.valueOf(palette.icon)
@@ -1961,13 +2024,15 @@ class TeclaAiPanelView @JvmOverloads constructor(
         return LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(14), 0)
-            background = rippled(round(bg, 21f), 21f)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(42))
+            setPadding(dp(12), dp(8), dp(14), dp(8))
+            minimumHeight = dp(BUTTON_MIN)
+            background = rippled(round(bg, BUTTON_MIN / 2f), BUTTON_MIN / 2f)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
             }
+            a11y()
             if (iconRes != null) addView(icon(iconRes, fg, 17).apply { (layoutParams as LayoutParams).marginEnd = dp(6) })
             addView(text(label, 14.5f, fg, bold = true).apply { maxLines = 1 })
         }
@@ -1983,10 +2048,13 @@ class TeclaAiPanelView @JvmOverloads constructor(
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.MIDDLE
         if (maxWidthDp > 0) maxWidth = dp(maxWidthDp)
-        setPadding(dp(10), 0, dp(10), 0)
-        background = rippled(round(bg, 13f), 13f)
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(26)).apply { marginEnd = dp(2) }
+        // Desenho de 26 dp, área de toque de 44 dp: o fundo é recuado em cima e embaixo.
+        setPadding(dp(10), dp(PILL_INSET + 4), dp(10), dp(PILL_INSET + 4))
+        minHeight = dp(PILL_TOUCH)
+        background = InsetDrawable(rippled(round(bg, 13f), 13f), 0, dp(PILL_INSET), 0, dp(PILL_INSET))
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(2) }
         setOnClickListener { onClick() }
+        a11y()
     }
 
     private fun round(@ColorInt color: Int, radiusDp: Float): GradientDrawable = GradientDrawable().apply {
@@ -2020,7 +2088,77 @@ class TeclaAiPanelView @JvmOverloads constructor(
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
 
+    // ---------------------------------------------------------------- acessibilidade
+
+    private fun panelTitle(): String = when (mode) {
+        Mode.HISTORY -> "Histórico"
+        Mode.SESSIONS -> "Sessões"
+        Mode.CONVERSATION -> "Conversa"
+        else -> "Tecla IA"
+    }
+
+    private fun accessibilityOn(): Boolean =
+        (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isEnabled == true
+
+    /** Fala [message] pelo leitor de tela (só se houver um ligado; não faz nada nas capturas da CI). */
+    private fun announce(message: String) {
+        if (!isOpen || previewNotReady != null || !accessibilityOn()) return
+        @Suppress("DEPRECATION")
+        announceForAccessibility(message)
+    }
+
+    private var limitAnnounced = false
+
+    /** No limite de caracteres, além da vibração, avisa uma vez por campo. */
+    private fun announceLimit() {
+        if (limitAnnounced) return
+        limitAnnounced = true
+        announce("Limite de ${thousands(maxFieldChars())} caracteres atingido.")
+    }
+
+    /**
+     * Papel do elemento para o leitor de tela: por padrão "botão". [checked] o torna marcável (opções de rádio) e
+     * [clickLabel] troca o "toque duas vezes para ativar" por "toque duas vezes para <clickLabel>".
+     */
+    private fun View.a11y(className: String = Button::class.java.name, checked: Boolean? = null, clickLabel: String? = null) {
+        ViewCompat.setAccessibilityDelegate(this, object : AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = className
+                if (checked != null) {
+                    info.setCheckable(true)
+                    info.setChecked(checked)
+                }
+                if (clickLabel != null && host.isClickable) {
+                    info.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, clickLabel))
+                }
+            }
+        })
+    }
+
+    /** Aumenta a área de toque de [child] até [minDp] (centrada nele), sem mudar o desenho, por um TouchDelegate em [parent]. */
+    private fun expandTouch(parent: ViewGroup, child: View, minDp: Int) {
+        parent.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (child.parent == null || child.width == 0) return@addOnLayoutChangeListener
+            val r = Rect()
+            child.getDrawingRect(r)
+            parent.offsetDescendantRectToMyCoords(child, r)
+            val extraX = ((dp(minDp) - r.width()) / 2).coerceAtLeast(0)
+            val extraY = ((dp(minDp) - r.height()) / 2).coerceAtLeast(0)
+            r.inset(-extraX, -extraY)
+            parent.touchDelegate = TouchDelegate(r, child)
+        }
+    }
+
     companion object {
+        /** Altura mínima dos botões e lado dos botões de ícone (área de toque). */
+        private const val BUTTON_MIN = 44
+        /** Selos do cabeçalho: 26 dp de desenho dentro de 44 dp de toque. */
+        private const val PILL_TOUCH = 44
+        private const val PILL_INSET = 9
+        /** Quanto da resposta o leitor de tela fala ao terminar (o resto fica na tela para ler com calma). */
+        private const val ANNOUNCE_CHARS = 400
+
         private const val MAX_FIELD_CHARS = 8000
         private const val MAX_SHOWN_MSGS = 60
         private const val NO_SPACE_BEFORE = ".,;:!?)…\"”"

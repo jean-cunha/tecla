@@ -21,7 +21,13 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import helium314.keyboard.latin.R
 
-/** Cores próprias do Tecla (o app não usa o esquema padrão do Material para ter cara própria). */
+/**
+ * Cores próprias do Tecla (o app não usa o esquema padrão do Material para ter cara própria).
+ *
+ * Contraste (WCAG AA): todo texto passa de 4,5:1 sobre o fundo em que aparece e todo ícone que informa algo
+ * passa de 3:1. Por isso o destaque tem duas versões: [accent] é o preenchimento (botões, abas, interruptores,
+ * com [onAccent] por cima) e [accentText] é o destaque usado como texto ou ícone sobre as superfícies.
+ */
 @Immutable
 data class TeclaColors(
     val background: Color,
@@ -32,11 +38,15 @@ data class TeclaColors(
     val muted: Color,
     val accent: Color,
     val onAccent: Color,
+    val accentText: Color,
     val accentSoft: Color,
     val onAccentSoft: Color,
     val spark: Color,
+    val sparkText: Color,
     val success: Color,
+    val onSuccess: Color,
     val error: Color,
+    val onError: Color,
     val isDark: Boolean,
 )
 
@@ -47,13 +57,17 @@ val TeclaDark = TeclaColors(
     outline = Color(0xFF2A2A34),
     text = Color(0xFFF3F2F8),
     muted = Color(0xFF9D9BAB),
-    accent = Color(0xFF8B74FF),
+    accent = Color(0xFF6E55F0), // branco por cima: 5,0:1
     onAccent = Color(0xFFFFFFFF),
+    accentText = Color(0xFF9580FF), // sobre surfaceHigh: 5,1:1
     accentSoft = Color(0xFF2A2545),
     onAccentSoft = Color(0xFFC9BEFF),
     spark = Color(0xFFFFC24B),
+    sparkText = Color(0xFFFFC24B),
     success = Color(0xFF5BD6A0),
+    onSuccess = Color(0xFF0E0E12), // branco sobre o verde claro ficava em 1,8:1
     error = Color(0xFFFF8A80),
+    onError = Color(0xFF0E0E12),
     isDark = true,
 )
 
@@ -64,13 +78,17 @@ val TeclaLight = TeclaColors(
     outline = Color(0xFFE4E2EC),
     text = Color(0xFF17161C),
     muted = Color(0xFF6A6876),
-    accent = Color(0xFF6A4FF5),
+    accent = Color(0xFF6A4FF5), // branco por cima: 5,2:1
     onAccent = Color(0xFFFFFFFF),
+    accentText = Color(0xFF5B3FE6), // sobre surfaceHigh: 5,5:1
     accentSoft = Color(0xFFEDE8FF),
     onAccentSoft = Color(0xFF4A33C9),
     spark = Color(0xFFE39A12),
-    success = Color(0xFF1E9E6A),
+    sparkText = Color(0xFF8A5A00), // o âmbar do ícone como texto ficava em 2,1:1
+    success = Color(0xFF157A52), // texto e fundo do ✓: 5,3:1
+    onSuccess = Color(0xFFFFFFFF),
     error = Color(0xFFC62828),
+    onError = Color(0xFFFFFFFF),
     isDark = false,
 )
 

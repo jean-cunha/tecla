@@ -75,6 +75,21 @@ object DefaultActions {
 /** Ícones disponíveis para as ações (o nome é o que fica salvo). */
 object TeclaIcons {
     val names = listOf("spark", "answer", "translate", "check", "reply", "tie", "list", "smile", "bolt", "pencil")
+
+    /** Nome do ícone em português, para o leitor de tela (TalkBack). */
+    fun label(name: String): String = when (name) {
+        "spark" -> "Faísca"
+        "answer" -> "Balão de resposta"
+        "translate" -> "Tradução"
+        "check" -> "Visto"
+        "reply" -> "Seta de responder"
+        "tie" -> "Gravata"
+        "list" -> "Lista"
+        "smile" -> "Carinha sorrindo"
+        "bolt" -> "Raio"
+        "pencil" -> "Lápis"
+        else -> name
+    }
 }
 
 /**
